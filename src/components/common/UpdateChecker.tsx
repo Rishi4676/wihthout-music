@@ -20,7 +20,6 @@ interface RemoteVersion {
 }
 
 // CORS-safe endpoints (WebView blocks redirects from github.com -> release-assets.githubusercontent.com!)
-// Native checkLatestVersion() runs in Kotlin with zero CORS; raw.githubusercontent.com & API send ACAO: *.
 const VERSION_CHECK_URL =
   'https://raw.githubusercontent.com/Rishi4676/wihthout-music/main/public/version.json';
 const FALLBACK_VERSION_URL = 'https://without-music.pages.dev/version.json';
@@ -32,6 +31,7 @@ export function UpdateChecker() {
   const toastRef = useRef(toast);
   toastRef.current = toast;
   const [apkUpdate, setApkUpdate] = useState<RemoteVersion | null>(null);
+  const [webUpdate, setWebUpdate] = useState<RemoteVersion | null>(null);
   const [webUpdateReady, setWebUpdateReady] = useState(false);
   const [dismissed, setDismissed] = useState(false);
 
@@ -39,11 +39,13 @@ export function UpdateChecker() {
   const [progress, setProgress] = useState<{ percent: number; loaded: number; total: number } | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
-  // Android APK: automatically compare installed versionCode against live version.json
+  // Android APK: compare installed versionCode against live release version.json
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
+    let cancelled = false;
+    let retryTimer: number | null = null;
 
-    const checkApk = async () => {
+    const checkApk = async (isRetry = false) => {
       try {
         const info = await CapApp.getInfo();
         const currentBuild = Number(info.build || 0);
@@ -53,7 +55,6 @@ export function UpdateChecker() {
         try {
           remote = (await WithoutUpdater.checkLatestVersion()) as RemoteVersion;
         } catch {
-          // Fallback for older APKs or web simulation
           for (const url of [VERSION_CHECK_URL, FALLBACK_VERSION_URL]) {
             try {
               const res = await fetch(`${url}?t=${Date.now()}`, { cache: 'no-store' });
@@ -66,7 +67,17 @@ export function UpdateChecker() {
             }
           }
         }
-        if (remote && Number(remote.versionCode) > currentBuild && remote.apkUrl) {
+
+        if (cancelled) return;
+
+        if (!remote) {
+          if (!isRetry) {
+            retryTimer = window.setTimeout(() => void checkApk(true), 2500);
+          }
+          return;
+        }
+
+        if (Number(remote.versionCode) > currentBuild && remote.apkUrl) {
           if (remote.forceUpdate) stopPlayback();
           setApkUpdate(remote);
           setDismissed(false);
@@ -89,75 +100,98 @@ export function UpdateChecker() {
       }
     };
 
-    void checkApk();
-    const timer = window.setInterval(() => void checkApk(), CHECK_INTERVAL_MS);
+    void checkApk(false);
+    const timer = window.setInterval(() => void checkApk(false), CHECK_INTERVAL_MS);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void checkApk();
+      if (document.visibilityState === 'visible') void checkApk(false);
     };
     document.addEventListener('visibilitychange', onVisible);
 
     let appStateHandle: { remove: () => Promise<void> } | null = null;
     void CapApp.addListener('appStateChange', ({ isActive }) => {
-      if (isActive) void checkApk();
+      if (isActive) void checkApk(false);
     }).then((h) => {
       appStateHandle = h;
     });
 
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
       document.removeEventListener('visibilitychange', onVisible);
       void appStateHandle?.remove();
     };
   }, [stopPlayback]);
 
-  // Web / PWA: detect newly deployed Service Worker and show refresh bar
+  // Web / PWA: compare built versionCode against live /version.json + listen for SW updates
   useEffect(() => {
-    if (Capacitor.isNativePlatform() || !('serviceWorker' in navigator) || !import.meta.env.PROD) {
+    if (Capacitor.isNativePlatform() || !import.meta.env.PROD) {
       return;
     }
+
+    const currentWebBuild = typeof __APP_VERSION_CODE__ === 'number' ? __APP_VERSION_CODE__ : 0;
+
+    const checkWebVersion = async () => {
+      for (const url of ['/version.json', VERSION_CHECK_URL]) {
+        try {
+          const res = await fetch(`${url}?t=${Date.now()}`, { cache: 'no-store' });
+          if (!res.ok) continue;
+          const remote = (await res.json()) as RemoteVersion;
+          if (currentWebBuild > 0 && Number(remote.versionCode) > currentWebBuild) {
+            if (remote.forceUpdate) stopPlayback();
+            setWebUpdate(remote);
+            setWebUpdateReady(true);
+            setDismissed(false);
+            return;
+          }
+          return;
+        } catch {
+          // Try next endpoint
+        }
+      }
+    };
+
+    void checkWebVersion();
+    const interval = window.setInterval(() => void checkWebVersion(), CHECK_INTERVAL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void checkWebVersion();
+    };
+    document.addEventListener('visibilitychange', onVisible);
 
     let registrationRef: ServiceWorkerRegistration | null = null;
     const onControllerChange = () => {
       setWebUpdateReady(true);
-      void notifyUpdateAvailable({
-        versionKey: `web-${new Date().toISOString().slice(0, 13)}`,
-        title: 'WITHOUT Web Update Ready',
-        body: 'A new update has been pushed! Tap to refresh and enjoy the latest features.',
-      });
       toastRef.current.info('New update ready', 'Refresh to load the latest WITHOUT.');
     };
-    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
 
-    void navigator.serviceWorker.getRegistration().then((reg) => {
-      if (!reg) return;
-      registrationRef = reg;
-      void reg.update().catch(() => undefined);
-      reg.addEventListener('updatefound', () => {
-        const sw = reg.installing;
-        if (!sw) return;
-        sw.addEventListener('statechange', () => {
-          if (sw.state === 'installed' && navigator.serviceWorker.controller) {
-            setWebUpdateReady(true);
-            void notifyUpdateAvailable({
-              versionKey: `web-${new Date().toISOString().slice(0, 13)}`,
-              title: 'WITHOUT Web Update Ready',
-              body: 'A new update has been pushed! Tap to refresh and enjoy the latest features.',
-            });
-            toastRef.current.info('New update ready', 'Refresh to load the latest WITHOUT.');
-          }
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+      void navigator.serviceWorker.getRegistration().then((reg) => {
+        if (!reg) return;
+        registrationRef = reg;
+        void reg.update().catch(() => undefined);
+        reg.addEventListener('updatefound', () => {
+          const sw = reg.installing;
+          if (!sw) return;
+          sw.addEventListener('statechange', () => {
+            if (sw.state === 'installed' && navigator.serviceWorker.controller) {
+              setWebUpdateReady(true);
+              toastRef.current.info('New update ready', 'Refresh to load the latest WITHOUT.');
+            }
+          });
         });
       });
-    });
-
-    const interval = window.setInterval(() => {
-      void registrationRef?.update().catch(() => undefined);
-    }, CHECK_INTERVAL_MS);
+    }
 
     return () => {
-      navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
       window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      }
+      void registrationRef?.update().catch(() => undefined);
     };
-  }, []);
+  }, [stopPlayback]);
 
   const handleInAppUpdate = async () => {
     if (!apkUpdate) return;
@@ -177,7 +211,6 @@ export function UpdateChecker() {
         setStatusNote('Tap "Update" in the Android popup to finish updating right in place.');
       }
     } catch {
-      // Fallback for older APKs (v1.4.0–v1.6.0) that don't yet contain WithoutUpdaterPlugin
       window.open(apkUpdate.apkUrl, '_blank', 'noreferrer');
       setStatusNote('Opening direct update download...');
     } finally {
@@ -186,13 +219,33 @@ export function UpdateChecker() {
     }
   };
 
-  if ((!apkUpdate && !webUpdateReady) || (dismissed && !apkUpdate?.forceUpdate)) return null;
+  const handleWebRefresh = async () => {
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => undefined)));
+      }
+    } catch {
+      // Ignore cache clear failures
+    }
+    window.location.reload();
+  };
 
-  // Full-screen "Update and enjoy the music!" barrier screen inside the Android APK
-  if (apkUpdate) {
+  const activeBarrier = apkUpdate || webUpdate;
+  if ((!activeBarrier && !webUpdateReady) || (dismissed && !activeBarrier?.forceUpdate)) {
+    return null;
+  }
+
+  // Full-screen update barrier on BOTH Android APK and Web when a newer versionCode is live
+  if (activeBarrier) {
+    const isNative = Boolean(apkUpdate);
     const features =
-      apkUpdate.features && apkUpdate.features.length > 0
-        ? apkUpdate.features
+      activeBarrier.features && activeBarrier.features.length > 0
+        ? activeBarrier.features
         : [
             'Faster, smoother streaming and track switching',
             'Latest bug fixes and stability improvements',
@@ -202,7 +255,7 @@ export function UpdateChecker() {
     return (
       <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-y-auto bg-void/95 px-5 py-8 backdrop-blur-xl ambient-mesh">
         <div className="relative w-full max-w-md rounded-3xl border border-violet-500/30 bg-charcoal/95 p-6 shadow-glow sm:p-8">
-          {!apkUpdate.forceUpdate && !downloading && (
+          {!activeBarrier.forceUpdate && !downloading && (
             <button
               type="button"
               onClick={() => setDismissed(true)}
@@ -218,14 +271,14 @@ export function UpdateChecker() {
 
             <span className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-violet-500/35 bg-violet-500/15 px-3 py-1 text-[11px] font-semibold text-violet-200">
               <Sparkles className="h-3.5 w-3.5" />
-              New Version · v{apkUpdate.versionName}
+              New Version · v{activeBarrier.versionName}
             </span>
 
             <h1 className="mt-3 font-display text-2xl font-semibold text-white">
-              {apkUpdate.title || 'Update and enjoy the music!'}
+              {activeBarrier.title || 'Update and enjoy the music!'}
             </h1>
             <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-              {apkUpdate.notes || 'Updates directly inside the app — no browser, no uninstall needed.'}
+              {activeBarrier.notes || 'Updates directly inside the app — no browser, no uninstall needed.'}
             </p>
           </div>
 
@@ -243,7 +296,7 @@ export function UpdateChecker() {
             </ul>
           </div>
 
-          {downloading && progress && (
+          {isNative && downloading && progress && (
             <div className="mt-5 space-y-2">
               <div className="flex items-center justify-between text-xs text-zinc-300">
                 <span className="inline-flex items-center gap-2">
@@ -272,25 +325,36 @@ export function UpdateChecker() {
           )}
 
           <div className="mt-6 space-y-2.5">
-            <button
-              type="button"
-              onClick={() => void handleInAppUpdate()}
-              disabled={downloading}
-              className="btn-primary w-full py-3 text-sm"
-            >
-              {downloading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Updating in app...
-                </>
-              ) : (
-                <>
-                  <Download className="h-4 w-4" />
-                  Update Now (No Uninstall)
-                </>
-              )}
-            </button>
-            {!apkUpdate.forceUpdate && !downloading && (
+            {isNative ? (
+              <button
+                type="button"
+                onClick={() => void handleInAppUpdate()}
+                disabled={downloading}
+                className="btn-primary w-full py-3 text-sm"
+              >
+                {downloading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Updating in app...
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-4 w-4" />
+                    Update Now (No Uninstall)
+                  </>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleWebRefresh()}
+                className="btn-primary w-full py-3 text-sm"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Update Web App Now
+              </button>
+            )}
+            {!activeBarrier.forceUpdate && !downloading && (
               <button
                 type="button"
                 onClick={() => setDismissed(true)}
@@ -314,7 +378,7 @@ export function UpdateChecker() {
         </div>
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={() => void handleWebRefresh()}
           className="btn-primary shrink-0 py-1.5 px-3 text-xs"
         >
           <RefreshCw className="h-3.5 w-3.5" />

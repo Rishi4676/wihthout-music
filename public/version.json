@@ -1,15 +1,15 @@
 {
-  "versionCode": 25,
-  "versionName": "1.17.0",
-  "title": "Song Durations & Full Cloud Storage Ready!",
+  "versionCode": 26,
+  "versionName": "1.17.1",
+  "title": "All-in-One Production Update!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
-  "forceUpdate": false,
+  "forceUpdate": true,
   "features": [
-    "All 1,079 Google Drive songs now show real track minutes/durations (plus instant save on play)",
-    "Home, Sidebar, and Profile now show both Google Drive and Backblaze B2 storage usage together",
-    "Clean --:-- placeholder if a track's duration is still unknown instead of 0:00",
-    "Production-tested across Android APK & Web with CORS-free in-app updates and zero-lag playback"
+    "Full-screen update barrier now works reliably on BOTH Android APK and Web",
+    "All 1,079 Google Drive songs show real track durations (plus instant save on play)",
+    "Home, Sidebar, and Profile show both Google Drive and Backblaze B2 storage usage",
+    "Zero-lag playback, Drive artwork traffic limiter, and CORS-free native updates"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }
