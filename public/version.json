@@ -1,16 +1,16 @@
 {
-  "versionCode": 16,
-  "versionName": "1.12.0",
-  "title": "Turbo Adaptive Engine & Exact Alerts!",
+  "versionCode": 17,
+  "versionName": "1.13.0",
+  "title": "Instant Push Update Alerts!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": false,
   "features": [
-    "Ultra-smooth 60fps uploading: isolated O(1) progress map (zero array cloning!)",
-    "Adaptive speed engine: auto-tunes concurrency for 2G / 3G / 4G / Wi-Fi",
-    "GPU-accelerated progress bars & adaptive mobile upload dashboard",
-    "Exact closed-app notifications: permission prompt + 15-min update check + Exact Alarms button",
-    "Batch upload completion alert even when the app is minimized"
+    "Real instant Firebase Cloud Messaging push alerts when updates are released",
+    "Wakes up every Android device even when WITHOUT is completely closed",
+    "Adaptive zero-lag 1,000+ song upload engine (isolated O(1) progress map)",
+    "Exact closed-app listening reminders & 15-min backup update checker",
+    "Silent Google Drive deletion & auto-refresh (no repeated logins)"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }

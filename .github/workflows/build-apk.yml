@@ -128,3 +128,13 @@ jobs:
             --title "WITHOUT Android v${VN:-1.5.0} (Latest)" \
             --notes "Direct Android APK download (no zip extraction needed). Installs right over v1.1.0+ without uninstalling." \
             --latest
+
+      - name: Send instant FCM push notification to all users
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            node scripts/send-update-push.mjs
+          else
+            echo "FIREBASE_SERVICE_ACCOUNT_JSON secret not configured; skipping instant FCM push."
+          fi

@@ -45,7 +45,27 @@
             </intent-filter>
         </service>
 
-        <!-- Periodic background update checker (notifies users even when app is closed) -->
+        <!-- Default icon, accent color, and channel for instant FCM push notifications -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_without" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/colorPrimary" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="without-updates" />
+
+        <!-- Instant Firebase Cloud Messaging push service -->
+        <service
+            android:name="app.without.music.notifications.WithoutMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- Periodic background update checker (backup for FCM) -->
         <service
             android:name="app.without.music.update.WithoutUpdateJobService"
             android:permission="android.permission.BIND_JOB_SERVICE"
