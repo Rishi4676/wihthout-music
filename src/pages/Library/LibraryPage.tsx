@@ -1,0 +1,354 @@
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Grid2X2,
+  List,
+  Music2,
+  Play,
+  Search,
+  Shuffle,
+  Trash2,
+  UploadCloud,
+} from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLibrary } from '@/contexts/LibraryContext';
+import { usePlayer } from '@/contexts/PlayerContext';
+import { useToast } from '@/contexts/ToastContext';
+import { toggleSongFavorite } from '@/services/firestore/db';
+import { deleteSongRemote } from '@/services/storage/apiClient';
+import { SongCard } from '@/components/music/SongCard';
+import { SongRow } from '@/components/music/SongRow';
+import { EditSongModal } from '@/components/music/EditSongModal';
+import { AddToPlaylistModal } from '@/components/music/AddToPlaylistModal';
+import { ConfirmModal } from '@/components/common/ConfirmModal';
+import { EmptyState } from '@/components/common/EmptyState';
+import type { Song, SortOption } from '@/types';
+
+interface LibraryPageProps {
+  mode?: 'library' | 'songs' | 'search';
+}
+
+export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
+  const { user, getIdToken } = useAuth();
+  const { songs, genres, history, loading } = useLibrary();
+  const { playSong, currentSong, stopPlayback } = usePlayer();
+  const toast = useToast();
+
+  const [queryText, setQueryText] = useState('');
+  const [selectedGenre, setSelectedGenre] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<SortOption>('uploadedAt');
+  const [view, setView] = useState<'list' | 'grid'>('list');
+  const [editingSong, setEditingSong] = useState<Song | null>(null);
+  const [playlistSong, setPlaylistSong] = useState<Song | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Song | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const historyMap = useMemo(() => {
+    const m = new Map<string, number>();
+    history.forEach((h) => m.set(h.songId, h.playedAt));
+    return m;
+  }, [history]);
+
+  const filteredSongs = useMemo(() => {
+    const q = queryText.trim().toLowerCase();
+    const list = songs.filter((song) => {
+      if (selectedGenre !== 'all' && song.genre !== selectedGenre) return false;
+      if (!q) return true;
+      return (
+        song.title.toLowerCase().includes(q) ||
+        song.artist.toLowerCase().includes(q) ||
+        song.album.toLowerCase().includes(q) ||
+        song.genre.toLowerCase().includes(q)
+      );
+    });
+
+    return [...list].sort((a, b) => {
+      switch (sortBy) {
+        case 'title':
+          return a.title.localeCompare(b.title);
+        case 'artist':
+          return a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title);
+        case 'recentlyPlayed':
+          return (historyMap.get(b.songId) || 0) - (historyMap.get(a.songId) || 0);
+        case 'uploadedAt':
+        default:
+          return b.uploadedAt - a.uploadedAt;
+      }
+    });
+  }, [songs, queryText, selectedGenre, sortBy, historyMap]);
+
+  const handleFavorite = async (song: Song) => {
+    if (!user) return;
+    try {
+      await toggleSongFavorite(user.uid, song.songId, !song.isFavorite);
+    } catch (err) {
+      toast.error('Failed to update favourite', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await deleteSongRemote(getIdToken, deleteTarget.songId);
+      if (currentSong?.songId === deleteTarget.songId) stopPlayback();
+      toast.success('Deleted from cloud', `"${deleteTarget.title}" removed from cloud storage and your library.`);
+      setDeleteTarget(null);
+    } catch (err) {
+      toast.error('Delete failed', err instanceof Error ? err.message : undefined);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedIds.size === 0) return;
+    setDeleting(true);
+    let ok = 0;
+    let fail = 0;
+    for (const songId of selectedIds) {
+      try {
+        await deleteSongRemote(getIdToken, songId);
+        if (currentSong?.songId === songId) stopPlayback();
+        ok += 1;
+      } catch {
+        fail += 1;
+      }
+    }
+    setDeleting(false);
+    setBulkDeleteOpen(false);
+    setSelectedIds(new Set());
+    if (fail === 0) toast.success(`Deleted ${ok} track${ok === 1 ? '' : 's'}`);
+    else toast.warning(`Deleted ${ok}, failed ${fail}`);
+  };
+
+  const toggleSelect = (songId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(songId)) next.delete(songId);
+      else next.add(songId);
+      return next;
+    });
+  };
+
+  const handleShufflePlay = () => {
+    if (filteredSongs.length === 0) return;
+    const pick = filteredSongs[Math.floor(Math.random() * filteredSongs.length)];
+    void playSong(pick, filteredSongs);
+  };
+
+  const heading = mode === 'search' ? 'Search Library' : mode === 'songs' ? 'All Songs' : 'My Library';
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="font-display text-3xl font-semibold text-white">{heading}</h1>
+          <p className="mt-1 text-sm text-zinc-400">
+            {filteredSongs.length} of {songs.length} track{songs.length === 1 ? '' : 's'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {filteredSongs.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => void playSong(filteredSongs[0], filteredSongs)}
+                className="btn-primary py-2"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                Play All
+              </button>
+              <button type="button" onClick={handleShufflePlay} className="btn-secondary py-2">
+                <Shuffle className="h-4 w-4" />
+                Shuffle
+              </button>
+            </>
+          )}
+          <Link to="/upload" className="btn-secondary py-2">
+            <UploadCloud className="h-4 w-4 text-violet-300" />
+            Upload
+          </Link>
+        </div>
+      </div>
+
+      {/* Filters & Search Toolbar */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-white/[0.06] bg-charcoal/70 p-3 md:flex-row md:items-center">
+        <div className="relative flex-1">
+          <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+          <input
+            type="search"
+            autoFocus={mode === 'search'}
+            value={queryText}
+            onChange={(e) => setQueryText(e.target.value)}
+            placeholder="Search by title, artist, album, or genre..."
+            className="input-field pl-10 py-2"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selectedGenre}
+            onChange={(e) => setSelectedGenre(e.target.value)}
+            className="input-field w-auto py-2 pr-8 text-xs"
+            aria-label="Filter by genre"
+          >
+            <option value="all" className="bg-charcoal">All genres</option>
+            {genres.map((g) => (
+              <option key={g} value={g} className="bg-charcoal">{g}</option>
+            ))}
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortOption)}
+            className="input-field w-auto py-2 pr-8 text-xs"
+            aria-label="Sort songs"
+          >
+            <option value="uploadedAt" className="bg-charcoal">Recently uploaded</option>
+            <option value="recentlyPlayed" className="bg-charcoal">Recently played</option>
+            <option value="title" className="bg-charcoal">Title (A–Z)</option>
+            <option value="artist" className="bg-charcoal">Artist (A–Z)</option>
+          </select>
+
+          <div className="inline-flex rounded-xl border border-white/10 bg-obsidian p-0.5">
+            <button
+              type="button"
+              onClick={() => setView('list')}
+              className={`rounded-lg p-1.5 transition ${
+                view === 'list' ? 'bg-violet-500/20 text-violet-300' : 'text-zinc-500 hover:text-white'
+              }`}
+              aria-label="List view"
+            >
+              <List className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('grid')}
+              className={`rounded-lg p-1.5 transition ${
+                view === 'grid' ? 'bg-violet-500/20 text-violet-300' : 'text-zinc-500 hover:text-white'
+              }`}
+              aria-label="Grid view"
+            >
+              <Grid2X2 className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Bulk action bar */}
+      {selectedIds.size > 0 && (
+        <div className="flex items-center justify-between rounded-xl border border-violet-500/30 bg-violet-500/10 px-4 py-2.5 text-sm">
+          <span className="text-violet-200">{selectedIds.size} selected</span>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setSelectedIds(new Set())} className="btn-ghost text-xs">
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => setBulkDeleteOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600/90 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete Selected
+            </button>
+          </div>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="space-y-2">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="h-14 animate-pulse rounded-xl bg-charcoal-elevated" />
+          ))}
+        </div>
+      ) : filteredSongs.length === 0 ? (
+        <EmptyState
+          icon={<Music2 className="h-6 w-6" />}
+          title={songs.length === 0 ? 'No tracks uploaded yet' : 'No matching tracks'}
+          description={
+            songs.length === 0
+              ? 'Upload your music to build your private cloud library.'
+              : 'Try adjusting your search query or genre filter.'
+          }
+          action={
+            songs.length === 0 ? (
+              <Link to="/upload" className="btn-primary">
+                <UploadCloud className="h-4 w-4" />
+                Upload Music
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setQueryText('');
+                  setSelectedGenre('all');
+                }}
+                className="btn-secondary"
+              >
+                Reset Filters
+              </button>
+            )
+          }
+        />
+      ) : view === 'grid' ? (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+          {filteredSongs.map((song) => (
+            <SongCard
+              key={song.songId}
+              song={song}
+              queueContext={filteredSongs}
+              onFavorite={handleFavorite}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-1 rounded-2xl border border-white/[0.06] bg-charcoal/50 p-2">
+          {filteredSongs.map((song, idx) => (
+            <SongRow
+              key={song.songId}
+              song={song}
+              index={idx}
+              queueContext={filteredSongs}
+              showSize={mode === 'songs'}
+              onFavorite={handleFavorite}
+              onEdit={setEditingSong}
+              onAddToPlaylist={setPlaylistSong}
+              onDelete={setDeleteTarget}
+              selected={selectedIds.has(song.songId)}
+              onToggleSelect={mode === 'songs' ? toggleSelect : undefined}
+            />
+          ))}
+        </div>
+      )}
+
+      <EditSongModal song={editingSong} onClose={() => setEditingSong(null)} />
+      <AddToPlaylistModal song={playlistSong} onClose={() => setPlaylistSong(null)} />
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete track from cloud?"
+        description={`"${deleteTarget?.title}" will be permanently removed from private cloud storage and your library. This cannot be undone.`}
+        confirmLabel="Delete Permanently"
+        destructive
+        busy={deleting}
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      <ConfirmModal
+        open={bulkDeleteOpen}
+        title={`Delete ${selectedIds.size} selected tracks?`}
+        description="These audio files and their metadata will be permanently deleted from private cloud storage."
+        confirmLabel="Delete All Selected"
+        destructive
+        busy={deleting}
+        onConfirm={() => void handleBulkDelete()}
+        onCancel={() => setBulkDeleteOpen(false)}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,40 @@
+name = "without-api"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Native R2 binding is OPTIONAL and commented out so you can deploy on a
+# free no-card Cloudflare account using Backblaze B2 (S3-compatible, 10 GB free).
+# To switch back to Cloudflare R2 later, uncomment below and set STORAGE_PROVIDER = "r2".
+# [[r2_buckets]]
+# binding = "AUDIO_BUCKET"
+# bucket_name = "without-private-audio"
+
+[vars]
+# "b2" = Backblaze B2 (no credit card required, 10 GB free)
+# "r2" = Cloudflare R2 (requires card on file, 10 GB-month free)
+STORAGE_PROVIDER = "b2"
+
+FIREBASE_PROJECT_ID = "music-1e4b0"
+
+# Set these to match your Backblaze B2 bucket details:
+S3_BUCKET_NAME = "withoutmusic-"
+S3_ENDPOINT = "https://s3.us-east-005.backblazeb2.com"
+S3_REGION = "us-east-005"
+
+# Comma-separated allowed origins (add your Cloudflare Pages domain in production)
+ALLOWED_ORIGINS = "https://without-music.pages.dev,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,https://localhost,capacitor://localhost"
+
+# Storage guardrails (bytes)
+MAX_FILE_SIZE_BYTES = "262144000"            # 250 MB per audio file
+MAX_ARTWORK_SIZE_BYTES = "5242880"           # 5 MB per artwork image
+DEFAULT_STORAGE_QUOTA_BYTES = "10000000000"  # 10 GB free-tier monitoring target
+UPLOAD_URL_TTL_SECONDS = "900"               # 15 min presigned PUT URL
+PLAYBACK_URL_TTL_SECONDS = "1800"            # 30 min presigned GET URL (still short-lived & private)
+REQUIRE_EMAIL_VERIFICATION = "true"
+
+# Required secrets (set via `npx wrangler secret put <NAME>`, NEVER commit to git):
+# - S3_ACCESS_KEY_ID        (Backblaze B2 Application Key ID, or R2 Access Key ID)
+# - S3_SECRET_ACCESS_KEY    (Backblaze B2 Application Key, or R2 Secret Access Key)
+# - FIREBASE_CLIENT_EMAIL   (Firebase service account client_email)
+# - FIREBASE_PRIVATE_KEY    (Firebase service account private_key PEM)

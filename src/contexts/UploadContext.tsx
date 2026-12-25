@@ -1,0 +1,320 @@
+import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
+import { useAuth } from './AuthContext';
+import { useLibrary } from './LibraryContext';
+import { useToast } from './ToastContext';
+import { executeSongUpload, type UploadAbortHandle } from '@/services/storage/uploadService';
+import { optimizeAudioFile, type OptimizationPreset } from '@/services/storage/audioOptimizer';
+import { compressArtworkToJpeg, extractEmbeddedArtwork } from '@/utils/extractArtwork';
+import { detectDuplicateSong, readAudioDuration, validateArtworkFile, validateAudioFile } from '@/utils/audioValidation';
+import { parseFilenameMetadata } from '@/utils/format';
+import type { UploadTask } from '@/types';
+
+const PRESET_STORAGE_KEY = 'without_upload_quality_preset_v2';
+
+function loadPreset(): OptimizationPreset {
+  try {
+    const val = localStorage.getItem(PRESET_STORAGE_KEY);
+    if (val === 'opus-112' || val === 'opus-80' || val === 'aac-128' || val === 'original') {
+      return val;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  // Default to Instant Direct Upload (no slow 31 MB WASM download or CPU transcoding).
+  // Users can optionally switch to AAC 128k / OPUS 112k / OPUS 80k to shrink large WAV/FLAC files.
+  return 'original';
+}
+
+interface UploadContextValue {
+  tasks: UploadTask[];
+  failedTasks: UploadTask[];
+  isUploading: boolean;
+  qualityPreset: OptimizationPreset;
+  setQualityPreset: (preset: OptimizationPreset) => void;
+  enqueueFiles: (files: FileList | File[]) => Promise<void>;
+  updateTask: (id: string, patch: Partial<Pick<UploadTask, 'title' | 'artist' | 'album' | 'genre' | 'artworkFile'>>) => void;
+  startUpload: (id: string) => Promise<void>;
+  startAllQueued: () => Promise<void>;
+  cancelTask: (id: string) => void;
+  retryTask: (id: string) => Promise<void>;
+  removeTask: (id: string) => void;
+  clearCompleted: () => void;
+}
+
+const UploadContext = createContext<UploadContextValue | null>(null);
+
+export function UploadProvider({ children }: { children: React.ReactNode }) {
+  const { getIdToken } = useAuth();
+  const { songs } = useLibrary();
+  const toast = useToast();
+  const [tasks, setTasks] = useState<UploadTask[]>([]);
+  const [qualityPreset, setQualityPresetState] = useState<OptimizationPreset>(loadPreset);
+  const abortHandles = useRef<Map<string, UploadAbortHandle>>(new Map());
+  const tasksRef = useRef<UploadTask[]>([]);
+  tasksRef.current = tasks;
+
+  const setQualityPreset = useCallback((preset: OptimizationPreset) => {
+    setQualityPresetState(preset);
+    try {
+      localStorage.setItem(PRESET_STORAGE_KEY, preset);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const patchTask = useCallback((id: string, patch: Partial<UploadTask>) => {
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  }, []);
+
+  const enqueueFiles = useCallback(
+    async (incoming: FileList | File[]) => {
+      const files = Array.from(incoming);
+      const newTasks: UploadTask[] = [];
+
+      for (const file of files) {
+        const validation = validateAudioFile(file);
+        const parsed = parseFilenameMetadata(file.name);
+        const duplicateWarning = detectDuplicateSong(songs, parsed.title, parsed.artist, file.size);
+        const id = `upl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+        newTasks.push({
+          id,
+          file,
+          artworkFile: null,
+          title: parsed.title,
+          artist: parsed.artist,
+          album: 'Single',
+          genre: 'Other',
+          duration: 0,
+          status: validation.valid ? 'queued' : 'error',
+          progress: 0,
+          uploadedBytes: 0,
+          totalBytes: file.size,
+          error: validation.valid ? null : validation.error || 'Unsupported file',
+          duplicateWarning,
+          createdAt: Date.now(),
+        });
+      }
+
+      setTasks((prev) => [...newTasks, ...prev]);
+
+      // Extract local audio durations & embedded cover art asynchronously without blocking UI
+      for (const task of newTasks) {
+        if (task.status === 'queued') {
+          void readAudioDuration(task.file).then((duration) => {
+            if (duration > 0) patchTask(task.id, { duration });
+          });
+          void extractEmbeddedArtwork(task.file).then((artwork) => {
+            if (artwork) {
+              patchTask(task.id, { artworkFile: artwork });
+            }
+          });
+        }
+      }
+    },
+    [songs, patchTask]
+  );
+
+  const updateTask = useCallback(
+    (
+      id: string,
+      patch: Partial<Pick<UploadTask, 'title' | 'artist' | 'album' | 'genre' | 'artworkFile'>>
+    ) => {
+      if (patch.artworkFile) {
+        const check = validateArtworkFile(patch.artworkFile);
+        if (!check.valid) {
+          toast.error('Invalid artwork', check.error);
+          return;
+        }
+        // Automatically resize & compress manually picked covers to 512px JPEG (~30-50 KB)
+        void compressArtworkToJpeg(patch.artworkFile, 512, 0.84).then((compressed) => {
+          patchTask(id, { artworkFile: compressed });
+        });
+        return;
+      }
+      patchTask(id, patch);
+    },
+    [patchTask, toast]
+  );
+
+  const startUpload = useCallback(
+    async (id: string) => {
+      const task = tasksRef.current.find((t) => t.id === id);
+      if (
+        !task ||
+        task.status === 'optimizing' ||
+        task.status === 'uploading' ||
+        task.status === 'authorizing' ||
+        task.status === 'verifying'
+      ) {
+        return;
+      }
+
+      let fileToUpload = task.file;
+      let artworkToUpload = task.artworkFile;
+      let optimizationNote: string | null = null;
+
+      // Guarantee embedded cover art finishes extracting before upload starts (even on instant clicks)
+      if (!artworkToUpload) {
+        artworkToUpload = await extractEmbeddedArtwork(task.file).catch(() => null);
+        if (artworkToUpload) {
+          patchTask(id, { artworkFile: artworkToUpload });
+        }
+      }
+
+      if (qualityPreset !== 'original') {
+        patchTask(id, { status: 'optimizing', progress: 0, error: null, optimizationNote: null });
+        try {
+          const opt = await optimizeAudioFile(task.file, qualityPreset, (pct) => {
+            patchTask(id, { progress: pct });
+          });
+          fileToUpload = opt.file;
+          optimizationNote = opt.note || null;
+          if (opt.optimized) {
+            patchTask(id, { totalBytes: opt.finalBytes, optimizationNote });
+          }
+        } catch (err) {
+          console.warn('Audio optimization skipped, uploading original file:', err);
+          optimizationNote = 'Optimizer unavailable — uploading original file.';
+          patchTask(id, { optimizationNote });
+        }
+      }
+
+      patchTask(id, { status: 'authorizing', progress: 0, uploadedBytes: 0, totalBytes: fileToUpload.size, error: null });
+
+      const { promise, controller } = executeSongUpload({
+        file: fileToUpload,
+        artworkFile: artworkToUpload,
+        title: task.title.trim() || task.file.name,
+        artist: task.artist.trim() || 'Unknown Artist',
+        album: task.album.trim() || 'Single',
+        genre: task.genre.trim() || 'Other',
+        duration: task.duration,
+        getIdToken,
+        callbacks: {
+          onStatus: (status) => patchTask(id, { status }),
+          onProgress: (loaded, total) => {
+            const pct = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0;
+            patchTask(id, { uploadedBytes: loaded, totalBytes: total, progress: pct });
+          },
+        },
+      });
+
+      abortHandles.current.set(id, controller);
+
+      try {
+        const result = await promise;
+        abortHandles.current.delete(id);
+        patchTask(id, {
+          status: 'completed',
+          progress: 100,
+          uploadedBytes: result.fileSize,
+          totalBytes: result.fileSize,
+          songId: result.songId,
+          optimizationNote,
+          error: null,
+        });
+        toast.success(
+          'Upload complete',
+          optimizationNote
+            ? `"${task.title}" ready (${optimizationNote}).`
+            : `"${task.title}" is now ready to stream from your private cloud.`
+        );
+      } catch (err) {
+        abortHandles.current.delete(id);
+        if (err instanceof Error && err.name === 'AbortError') {
+          patchTask(id, { status: 'canceled', error: 'Upload canceled by user.' });
+        } else {
+          const message = err instanceof Error ? err.message : 'Upload failed.';
+          patchTask(id, { status: 'error', error: message });
+          toast.error(`Upload failed: ${task.title}`, message);
+        }
+      }
+    },
+    [getIdToken, patchTask, qualityPreset, toast]
+  );
+
+  const startAllQueued = useCallback(async () => {
+    const queued = tasksRef.current.filter((t) => t.status === 'queued');
+    for (const task of queued) {
+      await startUpload(task.id);
+    }
+  }, [startUpload]);
+
+  const cancelTask = useCallback(
+    (id: string) => {
+      const handle = abortHandles.current.get(id);
+      if (handle) {
+        handle.abort();
+        abortHandles.current.delete(id);
+      } else {
+        patchTask(id, { status: 'canceled', error: 'Upload canceled.' });
+      }
+    },
+    [patchTask]
+  );
+
+  const retryTask = useCallback(
+    async (id: string) => {
+      const task = tasksRef.current.find((t) => t.id === id);
+      if (!task) return;
+      const validation = validateAudioFile(task.file);
+      if (!validation.valid) {
+        patchTask(id, { status: 'error', error: validation.error || 'Unsupported file' });
+        return;
+      }
+      await startUpload(id);
+    },
+    [patchTask, startUpload]
+  );
+
+  const removeTask = useCallback((id: string) => {
+    const handle = abortHandles.current.get(id);
+    if (handle) {
+      handle.abort();
+      abortHandles.current.delete(id);
+    }
+    setTasks((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const clearCompleted = useCallback(() => {
+    setTasks((prev) => prev.filter((t) => t.status !== 'completed' && t.status !== 'canceled'));
+  }, []);
+
+  const failedTasks = tasks.filter((t) => t.status === 'error');
+  const isUploading = tasks.some(
+    (t) =>
+      t.status === 'optimizing' ||
+      t.status === 'authorizing' ||
+      t.status === 'uploading' ||
+      t.status === 'verifying'
+  );
+
+  return (
+    <UploadContext.Provider
+      value={{
+        tasks,
+        failedTasks,
+        isUploading,
+        qualityPreset,
+        setQualityPreset,
+        enqueueFiles,
+        updateTask,
+        startUpload,
+        startAllQueued,
+        cancelTask,
+        retryTask,
+        removeTask,
+        clearCompleted,
+      }}
+    >
+      {children}
+    </UploadContext.Provider>
+  );
+}
+
+export function useUploads(): UploadContextValue {
+  const ctx = useContext(UploadContext);
+  if (!ctx) throw new Error('useUploads must be used inside <UploadProvider>.');
+  return ctx;
+}

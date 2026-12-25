@@ -1,0 +1,10 @@
+// Add to android/app/build.gradle inside the dependencies { ... } block:
+// (Also ensure `id 'org.jetbrains.kotlin.android'` is applied and Kotlin stdlib is enabled)
+
+dependencies {
+    def media3_version = "1.5.1"
+    implementation "androidx.media3:media3-exoplayer:$media3_version"
+    implementation "androidx.media3:media3-session:$media3_version"
+    implementation "androidx.media3:media3-common:$media3_version"
+    implementation "com.google.guava:guava:33.3.1-android"
+}

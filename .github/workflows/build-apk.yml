@@ -1,0 +1,78 @@
+name: Build WITHOUT Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Compile Android APK (Capacitor + Media3)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Create public Vite .env for build
+        env:
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN || secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID || secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID || secrets.VITE_FIREBASE_APP_ID }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL }}
+        run: |
+          {
+            echo "VITE_FIREBASE_API_KEY=${VITE_FIREBASE_API_KEY:-AIzaSyDg32peww9_h8UYK_rCdaUykbNEF-9jBH0}"
+            echo "VITE_FIREBASE_AUTH_DOMAIN=${VITE_FIREBASE_AUTH_DOMAIN:-music-1e4b0.firebaseapp.com}"
+            echo "VITE_FIREBASE_PROJECT_ID=${VITE_FIREBASE_PROJECT_ID:-music-1e4b0}"
+            echo "VITE_FIREBASE_MESSAGING_SENDER_ID=${VITE_FIREBASE_MESSAGING_SENDER_ID:-575900821048}"
+            echo "VITE_FIREBASE_APP_ID=${VITE_FIREBASE_APP_ID:-1:575900821048:web:0c53cd8893f7162484e8cd}"
+            echo "VITE_API_BASE_URL=${VITE_API_BASE_URL:-https://without-api.rishigeshkrishnasamy412.workers.dev}"
+            echo "VITE_R2_FREE_TIER_BYTES=10000000000"
+            echo "VITE_REQUIRE_EMAIL_VERIFICATION=true"
+          } > .env
+
+      - name: Typecheck & build web bundle
+        run: |
+          npm run typecheck
+          npm run build
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x android/gradlew
+
+      - name: Build Debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Rename APK cleanly
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk WITHOUT-android.apk
+
+      - name: Upload WITHOUT-android.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WITHOUT-android-apk
+          path: WITHOUT-android.apk
+          retention-days: 30

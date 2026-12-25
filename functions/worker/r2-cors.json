@@ -1,0 +1,19 @@
+{
+  "rules": [
+    {
+      "allowed": {
+        "origins": [
+          "http://localhost:5173",
+          "http://127.0.0.1:5173",
+          "https://localhost",
+          "capacitor://localhost",
+          "https://YOUR-PROJECT.pages.dev"
+        ],
+        "methods": ["GET", "PUT", "HEAD"],
+        "headers": ["Content-Type", "Range", "If-None-Match", "Content-Length"]
+      },
+      "exposeHeaders": ["Content-Range", "Accept-Ranges", "Content-Length", "ETag"],
+      "maxAgeSeconds": 3600
+    }
+  ]
+}
