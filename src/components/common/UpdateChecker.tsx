@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
-import { CheckCircle2, Download, RefreshCw, Sparkles, X } from 'lucide-react';
+import { CheckCircle2, Download, Loader2, RefreshCw, Sparkles, X } from 'lucide-react';
 import { WithoutLogo } from './WithoutLogo';
 import { usePlayer } from '@/contexts/PlayerContext';
+import { WithoutUpdater } from '@/services/update/nativeUpdaterPlugin';
+import { formatBytes } from '@/utils/format';
 
 interface RemoteVersion {
   versionCode: number;
@@ -25,6 +27,10 @@ export function UpdateChecker() {
   const [apkUpdate, setApkUpdate] = useState<RemoteVersion | null>(null);
   const [webUpdateReady, setWebUpdateReady] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+
+  const [downloading, setDownloading] = useState(false);
+  const [progress, setProgress] = useState<{ percent: number; loaded: number; total: number } | null>(null);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
 
   // Android APK: automatically compare installed versionCode against live version.json
   useEffect(() => {
@@ -114,6 +120,33 @@ export function UpdateChecker() {
     };
   }, []);
 
+  const handleInAppUpdate = async () => {
+    if (!apkUpdate) return;
+    setStatusNote(null);
+    setDownloading(true);
+    setProgress({ percent: 0, loaded: 0, total: 0 });
+
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+    try {
+      listenerHandle = await WithoutUpdater.addListener('downloadProgress', (p) => {
+        setProgress(p);
+      });
+      const res = await WithoutUpdater.downloadAndInstall({ url: apkUpdate.apkUrl });
+      if (res.status === 'permission_required') {
+        setStatusNote('Turn ON "Allow from this source" for WITHOUT, then go back and tap Update Now again.');
+      } else {
+        setStatusNote('Tap "Update" in the Android popup to finish updating right in place.');
+      }
+    } catch {
+      // Fallback for older APKs (v1.4.0–v1.6.0) that don't yet contain WithoutUpdaterPlugin
+      window.open(apkUpdate.apkUrl, '_blank', 'noreferrer');
+      setStatusNote('Opening direct update download...');
+    } finally {
+      setDownloading(false);
+      await listenerHandle?.remove().catch(() => undefined);
+    }
+  };
+
   if ((!apkUpdate && !webUpdateReady) || (dismissed && !apkUpdate?.forceUpdate)) return null;
 
   // Full-screen "Update and enjoy the music!" barrier screen inside the Android APK
@@ -124,13 +157,13 @@ export function UpdateChecker() {
         : [
             'Faster, smoother streaming and track switching',
             'Latest bug fixes and stability improvements',
-            'Installs right over your current app with zero data loss',
+            'Updates right inside WITHOUT with zero data loss',
           ];
 
     return (
       <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-y-auto bg-void/95 px-5 py-8 backdrop-blur-xl ambient-mesh">
         <div className="relative w-full max-w-md rounded-3xl border border-violet-500/30 bg-charcoal/95 p-6 shadow-glow sm:p-8">
-          {!apkUpdate.forceUpdate && (
+          {!apkUpdate.forceUpdate && !downloading && (
             <button
               type="button"
               onClick={() => setDismissed(true)}
@@ -153,7 +186,7 @@ export function UpdateChecker() {
               {apkUpdate.title || 'Update and enjoy the music!'}
             </h1>
             <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-              {apkUpdate.notes || 'Installs directly over your existing app — no uninstall needed.'}
+              {apkUpdate.notes || 'Updates directly inside the app — no browser, no uninstall needed.'}
             </p>
           </div>
 
@@ -171,17 +204,54 @@ export function UpdateChecker() {
             </ul>
           </div>
 
+          {downloading && progress && (
+            <div className="mt-5 space-y-2">
+              <div className="flex items-center justify-between text-xs text-zinc-300">
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-400" />
+                  Downloading update...
+                </span>
+                <span className="tabular-nums font-medium">
+                  {progress.total > 0
+                    ? `${progress.percent}% (${formatBytes(progress.loaded, 1)} / ${formatBytes(progress.total, 1)})`
+                    : formatBytes(progress.loaded, 1)}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-brand-gradient transition-all duration-150"
+                  style={{ width: `${Math.max(4, progress.percent)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {statusNote && (
+            <p className="mt-4 rounded-xl border border-violet-500/25 bg-violet-500/10 px-3 py-2 text-center text-[11px] leading-relaxed text-violet-200">
+              {statusNote}
+            </p>
+          )}
+
           <div className="mt-6 space-y-2.5">
-            <a
-              href={apkUpdate.apkUrl}
-              target="_blank"
-              rel="noreferrer"
+            <button
+              type="button"
+              onClick={() => void handleInAppUpdate()}
+              disabled={downloading}
               className="btn-primary w-full py-3 text-sm"
             >
-              <Download className="h-4 w-4" />
-              Update Now (No Uninstall)
-            </a>
-            {!apkUpdate.forceUpdate && (
+              {downloading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Updating in app...
+                </>
+              ) : (
+                <>
+                  <Download className="h-4 w-4" />
+                  Update Now (No Uninstall)
+                </>
+              )}
+            </button>
+            {!apkUpdate.forceUpdate && !downloading && (
               <button
                 type="button"
                 onClick={() => setDismissed(true)}

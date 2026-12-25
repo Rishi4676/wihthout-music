@@ -1,17 +1,16 @@
 {
-  "versionCode": 10,
-  "versionName": "1.6.0",
+  "versionCode": 11,
+  "versionName": "1.7.0",
   "title": "Update and enjoy the music!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": false,
   "features": [
+    "True in-app updater with live download progress bar (no Chrome!)",
+    "Opens Android's Update dialog automatically — zero uninstalling",
     "Smart 'No Internet' popup & slow-connection alert",
-    "Instant 0 ms song delete (parallel Worker + optimistic UI)",
-    "Daily Good Morning, Afternoon, Evening & Good Night music reminders",
-    "Learns your peak listening hour for personalized music vibes",
-    "Signed Release APK (cleaner installs, smaller & faster)",
-    "Full-screen update screen + hybrid 15 GB Drive & 10 GB B2 storage"
+    "Instant 0 ms song delete & daily personalized music mood reminders",
+    "Signed Release APK (faster, smaller, cleaner installs)"
   ],
-  "notes": "Installs right over v1.1.0+ — no uninstall needed!"
+  "notes": "Updates directly inside WITHOUT — no browser, no Downloads folder, no uninstall!"
 }
