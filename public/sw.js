@@ -1,6 +1,6 @@
 // App-shell-only service worker for PWA installability.
 // IMPORTANT: Never caches audio streams, signed playback URLs, or private API responses.
-const SHELL_CACHE = 'without-shell-v7';
+const SHELL_CACHE = 'without-shell-v8';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -12,7 +12,6 @@ self.addEventListener('install', (event) => {
           '/icon-192.png',
           '/icon-512.png',
           '/default-cover-512.png',
-          '/without-logo.jpg',
           '/manifest.webmanifest',
         ])
       )
@@ -62,7 +61,6 @@ self.addEventListener('fetch', (event) => {
     url.pathname === '/icon-192.png' ||
     url.pathname === '/icon-512.png' ||
     url.pathname === '/default-cover-512.png' ||
-    url.pathname === '/without-logo.jpg' ||
     url.pathname === '/manifest.webmanifest'
   ) {
     event.respondWith(

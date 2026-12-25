@@ -7,51 +7,47 @@ interface WithoutLogoProps {
 }
 
 export function WithoutLogo({ className, showWordmark = true, size = 'md' }: WithoutLogoProps) {
-  const dims = {
-    sm: { box: 'h-7 w-7', text: 'text-[15px] tracking-[0.26em]' },
-    md: { box: 'h-9 w-9', text: 'text-lg tracking-[0.28em]' },
-    lg: { box: 'h-16 w-16', text: 'text-2xl tracking-[0.32em]' },
+  const dimensions = {
+    sm: { box: 'h-7 w-7', text: 'text-base tracking-[0.22em]' },
+    md: { box: 'h-9 w-9', text: 'text-lg tracking-[0.26em]' },
+    lg: { box: 'h-12 w-12', text: 'text-2xl tracking-[0.3em]' },
   }[size];
 
   return (
-    <div className={cn('inline-flex items-center gap-2.5 select-none', className)}>
-      <div className={cn('relative shrink-0', dims.box)}>
-        <svg
-          viewBox="0 0 64 64"
-          fill="none"
-          className="h-full w-full drop-shadow-[0_0_12px_rgba(139,92,246,0.55)]"
-        >
+    <div className={cn('inline-flex items-center gap-3 select-none', className)}>
+      <div className={cn('relative shrink-0', dimensions.box)}>
+        <svg viewBox="0 0 64 64" fill="none" className="h-full w-full drop-shadow-[0_0_16px_rgba(139,92,246,0.45)]">
           <defs>
-            <linearGradient id="withoutRingNeon" x1="8" y1="32" x2="56" y2="32" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#E028FB" />
-              <stop offset="50%" stopColor="#8B5CF6" />
-              <stop offset="100%" stopColor="#00E5FF" />
+            <linearGradient id="withoutLogoGrad" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#A78BFA" />
+              <stop offset="52%" stopColor="#8B5CF6" />
+              <stop offset="100%" stopColor="#3B82F6" />
             </linearGradient>
           </defs>
-          <circle
-            cx="32"
-            cy="32"
-            r="24"
-            stroke="url(#withoutRingNeon)"
-            strokeWidth="2.8"
-            strokeDasharray="5.4 2.98"
-            strokeLinecap="round"
+          <rect width="64" height="64" rx="18" fill="#0B0B12" />
+          <rect
+            x="1.5"
+            y="1.5"
+            width="61"
+            height="61"
+            rx="16.5"
+            stroke="url(#withoutLogoGrad)"
+            strokeOpacity="0.45"
+            strokeWidth="1.5"
           />
-          <circle cx="24" cy="28.5" r="4.5" fill="#F8F2E4" />
-          <circle cx="40" cy="28.5" r="4.5" fill="#F8F2E4" />
-          <rect x="24.5" y="37.5" width="15" height="4.2" rx="2.1" fill="#F8F2E4" />
+          <path
+            d="M14 22L22.5 44.5L32 27.5L41.5 44.5L50 22"
+            stroke="url(#withoutLogoGrad)"
+            strokeWidth="4.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="32" cy="16.5" r="3" fill="#A78BFA" />
         </svg>
       </div>
       {showWordmark && (
-        <span className={cn('inline-flex items-center font-display font-semibold', dims.text)}>
-          <span className="bg-gradient-to-r from-fuchsia-500 via-violet-400 to-cyan-400 bg-clip-text text-transparent">
-            W
-          </span>
-          <span className="text-[#F8F2E4]">ITH</span>
-          <span className="relative mx-[0.04em] inline-flex h-[0.76em] w-[0.76em] items-center justify-center rounded-full border-[2px] border-cyan-400 border-l-fuchsia-500 border-t-violet-500">
-            <span className="absolute -right-[2px] h-[0.22em] w-[0.22em] rounded-full bg-cyan-400" />
-          </span>
-          <span className="text-[#F8F2E4]">UT</span>
+        <span className={cn('font-display font-semibold text-white', dimensions.text)}>
+          WITHOUT
         </span>
       )}
     </div>
