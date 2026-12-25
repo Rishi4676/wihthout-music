@@ -6,6 +6,8 @@ import { UploadProvider } from '@/contexts/UploadContext';
 import { PlayerProvider } from '@/contexts/PlayerContext';
 import { ProtectedRoute } from '@/components/common/ProtectedRoute';
 import { MaintenanceGate } from '@/components/common/MaintenanceGate';
+import { UpdateChecker } from '@/components/common/UpdateChecker';
+import { DownloadPage } from '@/pages/Download/DownloadPage';
 import { AppShell } from '@/components/layout/AppShell';
 import { LoginPage } from '@/pages/Login/LoginPage';
 import { SignupPage } from '@/pages/Signup/SignupPage';
@@ -34,8 +36,10 @@ export function App() {
             <UploadProvider>
               <PlayerProvider>
                 <MaintenanceGate>
+                <UpdateChecker />
                 <Routes>
                   {/* Public / Auth Routes */}
+                  <Route path="/download" element={<DownloadPage />} />
                   <Route path="/setup" element={<SetupRequiredPage />} />
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/signup" element={<SignupPage />} />

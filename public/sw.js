@@ -1,6 +1,6 @@
 // App-shell-only service worker for PWA installability.
 // IMPORTANT: Never caches audio streams, signed playback URLs, or private API responses.
-const SHELL_CACHE = 'without-shell-v8';
+const SHELL_CACHE = 'without-shell-v9';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -35,8 +35,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   // Strictly skip cross-origin requests (Backblaze B2 / R2 audio, Firebase, Worker API)
   if (url.origin !== self.location.origin) return;
-  // Never intercept Range requests
-  if (req.headers.has('range')) return;
+  // Never intercept Range requests or version.json (always fetch latest update metadata live)
+  if (req.headers.has('range') || url.pathname === '/version.json') return;
 
   // Network-first for HTML navigations so users always get fresh deployments,
   // with a cached shell fallback if launched briefly offline.

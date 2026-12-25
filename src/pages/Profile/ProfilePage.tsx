@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import {
   ChevronRight,
   Clock,
+  Download,
   HardDrive,
   Heart,
   ListMusic,
@@ -32,6 +33,7 @@ export function ProfilePage() {
     { label: 'Favourites', to: '/favorites', icon: Heart, meta: `${favoriteSongs.length}` },
     { label: 'Recently Played', to: '/history', icon: Clock, meta: '' },
     { label: 'Cloud Storage', to: '/storage', icon: HardDrive, meta: formatBytes(used, 1) },
+    { label: 'Android App & Updates', to: '/download', icon: Download, meta: 'Latest' },
     { label: 'Settings', to: '/settings', icon: Settings, meta: '' },
   ];
 

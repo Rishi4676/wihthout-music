@@ -1,0 +1,7 @@
+{
+  "versionCode": 7,
+  "versionName": "1.4.0",
+  "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
+  "downloadPage": "https://without-music.pages.dev/download",
+  "notes": "Automatic in-app updates, direct APK downloads, instant track switching, forced Google account picker, hybrid Google Drive + B2 storage, and Maintenance Mode."
+}
