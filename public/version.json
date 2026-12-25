@@ -1,7 +1,17 @@
 {
-  "versionCode": 7,
-  "versionName": "1.4.0",
+  "versionCode": 8,
+  "versionName": "1.5.0",
+  "title": "Update and enjoy the music!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
-  "notes": "Automatic in-app updates, direct APK downloads, instant track switching, forced Google account picker, hybrid Google Drive + B2 storage, and Maintenance Mode."
+  "forceUpdate": false,
+  "features": [
+    "Full-screen update screen showing what's new right inside the app",
+    "Instant, responsive song switching with 5-track queue pre-warming",
+    "Always lets you choose your Google account (never auto-picks silently)",
+    "Hybrid storage: 15 GB personal Google Drive + 10 GB shared Backblaze B2",
+    "No file size limit under 9 GB (10 MB/file cap after 9 GB)",
+    "Live Maintenance Mode pauses playback cleanly during updates"
+  ],
+  "notes": "Installs right over your existing app — no uninstall needed!"
 }

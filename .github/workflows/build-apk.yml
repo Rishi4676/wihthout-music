@@ -121,21 +121,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VC=$(grep -oP 'versionCode\s+\K[0-9]+' android/app/build.gradle | head -n1)
+          cp public/version.json version.json
           VN=$(grep -oP 'versionName\s+"\K[^"]+' android/app/build.gradle | head -n1)
-          cat > release-version.json <<EOF
-          {
-            "versionCode": ${VC:-1},
-            "versionName": "${VN:-1.0.0}",
-            "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
-            "downloadPage": "https://without-music.pages.dev/download",
-            "updatedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-            "notes": "Latest WITHOUT Android update — installs right over your existing app without uninstalling."
-          }
-          EOF
-          cp release-version.json version.json
           gh release delete latest --yes --cleanup-tag 2>/dev/null || true
           gh release create latest WITHOUT-android.apk version.json \
-            --title "WITHOUT Android v${VN:-1.0.0} (Latest)" \
+            --title "WITHOUT Android v${VN:-1.5.0} (Latest)" \
             --notes "Direct Android APK download (no zip extraction needed). Installs right over v1.1.0+ without uninstalling." \
             --latest

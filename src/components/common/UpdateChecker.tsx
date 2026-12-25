@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
-import { Download, RefreshCw, X } from 'lucide-react';
+import { CheckCircle2, Download, RefreshCw, Sparkles, X } from 'lucide-react';
+import { WithoutLogo } from './WithoutLogo';
+import { usePlayer } from '@/contexts/PlayerContext';
 
 interface RemoteVersion {
   versionCode: number;
   versionName: string;
+  title?: string;
   apkUrl: string;
+  forceUpdate?: boolean;
+  features?: string[];
   notes?: string;
 }
 
@@ -16,11 +21,12 @@ const FALLBACK_VERSION_URL =
 const CHECK_INTERVAL_MS = 15 * 60_000;
 
 export function UpdateChecker() {
+  const { stopPlayback } = usePlayer();
   const [apkUpdate, setApkUpdate] = useState<RemoteVersion | null>(null);
   const [webUpdateReady, setWebUpdateReady] = useState(false);
   const [dismissed, setDismissed] = useState(false);
 
-  // Android APK: automatically check latest version.json against installed versionCode
+  // Android APK: automatically compare installed versionCode against live version.json
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
 
@@ -39,33 +45,32 @@ export function UpdateChecker() {
               break;
             }
           } catch {
-            // Try fallback
+            // Try GitHub Releases fallback
           }
         }
         if (remote && Number(remote.versionCode) > currentBuild && remote.apkUrl) {
+          if (remote.forceUpdate) stopPlayback();
           setApkUpdate(remote);
           setDismissed(false);
         }
       } catch {
-        // Silent — never interrupt music playback if offline
+        // Silent — never break playback when offline
       }
     };
 
     void checkApk();
     const timer = window.setInterval(() => void checkApk(), CHECK_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [stopPlayback]);
 
-  // Web / PWA: detect newly deployed Service Worker and notify cleanly
+  // Web / PWA: detect newly deployed Service Worker and show refresh bar
   useEffect(() => {
     if (Capacitor.isNativePlatform() || !('serviceWorker' in navigator) || !import.meta.env.PROD) {
       return;
     }
 
     let registrationRef: ServiceWorkerRegistration | null = null;
-    const onControllerChange = () => {
-      setWebUpdateReady(true);
-    };
+    const onControllerChange = () => setWebUpdateReady(true);
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
 
     void navigator.serviceWorker.getRegistration().then((reg) => {
@@ -93,46 +98,83 @@ export function UpdateChecker() {
     };
   }, []);
 
-  if (dismissed || (!apkUpdate && !webUpdateReady)) return null;
+  if ((!apkUpdate && !webUpdateReady) || (dismissed && !apkUpdate?.forceUpdate)) return null;
 
+  // Full-screen "Update and enjoy the music!" barrier screen inside the Android APK
   if (apkUpdate) {
+    const features =
+      apkUpdate.features && apkUpdate.features.length > 0
+        ? apkUpdate.features
+        : [
+            'Faster, smoother streaming and track switching',
+            'Latest bug fixes and stability improvements',
+            'Installs right over your current app with zero data loss',
+          ];
+
     return (
-      <div className="fixed bottom-20 left-4 right-4 z-[80] mx-auto max-w-md rounded-2xl border border-violet-500/40 bg-obsidian/95 p-4 shadow-glow backdrop-blur-xl lg:bottom-6 lg:left-auto lg:right-6">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-white">
-              Update Available · v{apkUpdate.versionName}
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-              {apkUpdate.notes || 'A newer version of WITHOUT is ready. Installs right on top — no uninstall needed.'}
+      <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-y-auto bg-void/95 px-5 py-8 backdrop-blur-xl ambient-mesh">
+        <div className="relative w-full max-w-md rounded-3xl border border-violet-500/30 bg-charcoal/95 p-6 shadow-glow sm:p-8">
+          {!apkUpdate.forceUpdate && (
+            <button
+              type="button"
+              onClick={() => setDismissed(true)}
+              className="absolute right-4 top-4 rounded-xl p-2 text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200"
+              aria-label="Close update screen"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
+
+          <div className="flex flex-col items-center text-center">
+            <WithoutLogo size="md" />
+
+            <span className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-violet-500/35 bg-violet-500/15 px-3 py-1 text-[11px] font-semibold text-violet-200">
+              <Sparkles className="h-3.5 w-3.5" />
+              New Version · v{apkUpdate.versionName}
+            </span>
+
+            <h1 className="mt-3 font-display text-2xl font-semibold text-white">
+              {apkUpdate.title || 'Update and enjoy the music!'}
+            </h1>
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+              {apkUpdate.notes || 'Installs directly over your existing app — no uninstall needed.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setDismissed(true)}
-            className="rounded-lg p-1 text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
-            aria-label="Dismiss update notice"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="mt-3 flex items-center gap-2">
-          <a
-            href={apkUpdate.apkUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="btn-primary flex-1 py-2 text-xs"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Update Now
-          </a>
-          <button
-            type="button"
-            onClick={() => setDismissed(true)}
-            className="btn-secondary py-2 px-3 text-xs"
-          >
-            Later
-          </button>
+
+          <div className="mt-6 rounded-2xl border border-white/[0.07] bg-obsidian/80 p-4">
+            <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
+              What&apos;s New in WITHOUT
+            </p>
+            <ul className="space-y-2.5">
+              {features.map((item, idx) => (
+                <li key={idx} className="flex items-start gap-2.5 text-xs leading-relaxed text-zinc-200">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="mt-6 space-y-2.5">
+            <a
+              href={apkUpdate.apkUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="btn-primary w-full py-3 text-sm"
+            >
+              <Download className="h-4 w-4" />
+              Update Now (No Uninstall)
+            </a>
+            {!apkUpdate.forceUpdate && (
+              <button
+                type="button"
+                onClick={() => setDismissed(true)}
+                className="btn-ghost w-full py-2 text-xs text-zinc-400"
+              >
+                Remind Me Later
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
