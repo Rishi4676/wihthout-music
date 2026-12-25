@@ -30,6 +30,10 @@ import {
   type DriveQuotaInfo,
 } from '@/services/storage/googleDriveService';
 import { syncDriveSongsToLibrary } from '@/services/storage/driveSync';
+import {
+  analyzeAndFixDriveMetadata,
+  type MetadataFixProgress,
+} from '@/services/storage/driveMetadataSync';
 import { deleteGdriveSongDoc } from '@/services/firestore/db';
 import { invalidateStreamUrl } from '@/services/music/streamUrlCache';
 import { ConfirmModal } from '@/components/common/ConfirmModal';
@@ -55,6 +59,8 @@ export function StoragePage() {
   const [driveQuota, setDriveQuota] = useState<DriveQuotaInfo | null>(null);
   const [driveBusy, setDriveBusy] = useState(false);
   const [driveSyncing, setDriveSyncing] = useState(false);
+  const [fixingMeta, setFixingMeta] = useState(false);
+  const [metaProgress, setMetaProgress] = useState<MetadataFixProgress | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -177,6 +183,32 @@ export function StoragePage() {
       toast.error('Drive sync failed', err instanceof Error ? err.message : undefined);
     } finally {
       setDriveSyncing(false);
+    }
+  };
+
+  const handleFixMovieArtistTags = async () => {
+    if (!user) return;
+    setFixingMeta(true);
+    setMetaProgress({ scanned: 0, total: songs.length, updated: 0 });
+    try {
+      const result = await analyzeAndFixDriveMetadata({
+        uid: user.uid,
+        songs,
+        onProgress: (p) => setMetaProgress(p),
+      });
+      if (result.updated > 0) {
+        toast.success(
+          `Updated ${result.updated} songs!`,
+          'Real movie/album names and music artists are now organized in Albums & Artists.'
+        );
+      } else {
+        toast.info('Tags already clean', `Checked ${result.scanned} tracks — no missing movie/artist tags found.`);
+      }
+    } catch (err) {
+      toast.error('Tag scan failed', err instanceof Error ? err.message : undefined);
+    } finally {
+      setFixingMeta(false);
+      setMetaProgress(null);
     }
   };
 
@@ -352,6 +384,21 @@ export function StoragePage() {
           <div className="flex flex-wrap items-center gap-2">
             {driveConnected ? (
               <>
+                <button
+                  type="button"
+                  onClick={() => void handleFixMovieArtistTags()}
+                  disabled={fixingMeta || driveSyncing || driveBusy}
+                  className="btn-secondary py-2 text-xs"
+                >
+                  {fixingMeta ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+                  )}
+                  {metaProgress
+                    ? `Analyzing ${metaProgress.scanned}/${metaProgress.total}...`
+                    : 'Fix Movie & Artist Tags'}
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleSyncDriveSongs()}

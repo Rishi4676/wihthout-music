@@ -2,6 +2,7 @@ import { Heart, Pause, Play } from 'lucide-react';
 import { usePlayer } from '@/contexts/PlayerContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { fetchStreamUrlCached } from '@/services/music/streamUrlCache';
+import { isGdriveKey } from '@/services/storage/googleDriveService';
 import { ArtworkImage } from '@/components/common/ArtworkImage';
 import { cn } from '@/utils/cn';
 import type { Song } from '@/types';
@@ -18,6 +19,7 @@ export function SongCard({ song, queueContext, onFavorite }: SongCardProps) {
   const isCurrent = currentSong?.songId === song.songId;
 
   const warmTrack = () => {
+    if (song.storageProvider === 'gdrive' || isGdriveKey(song.r2ObjectKey)) return;
     void fetchStreamUrlCached(song.songId, getIdToken).catch(() => undefined);
   };
 
@@ -46,7 +48,7 @@ export function SongCard({ song, queueContext, onFavorite }: SongCardProps) {
             'absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-brand-gradient text-white shadow-glow transition-all duration-200',
             isCurrent && isPlaying
               ? 'opacity-100 scale-100'
-              : 'translate-y-2 opacity-0 group-hover:translate-y-0 group-hover:opacity-100'
+              : 'opacity-95 sm:translate-y-2 sm:opacity-0 sm:group-hover:translate-y-0 sm:group-hover:opacity-100'
           )}
           aria-label={isCurrent && isPlaying ? `Pause ${song.title}` : `Play ${song.title}`}
         >

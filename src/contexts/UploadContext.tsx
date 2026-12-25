@@ -23,6 +23,7 @@ import {
 import { createGdriveSong } from '@/services/firestore/db';
 import { optimizeAudioFile, type OptimizationPreset } from '@/services/storage/audioOptimizer';
 import { compressArtworkToJpeg, extractEmbeddedArtwork } from '@/utils/extractArtwork';
+import { extractAudioFileTags } from '@/utils/id3Metadata';
 import {
   buildDuplicateIndex,
   detectDuplicateFromIndex,
@@ -311,6 +312,15 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               void extractEmbeddedArtwork(task.file).then((artwork) => {
                 artworkCheckedRef.current.add(task.id);
                 if (artwork) patchTaskMeta(task.id, { artworkFile: artwork });
+              });
+              void extractAudioFileTags(task.file).then((tags) => {
+                if (!tags) return;
+                patchTaskMeta(task.id, {
+                  ...(tags.title ? { title: tags.title } : {}),
+                  ...(tags.artist ? { artist: tags.artist } : {}),
+                  ...(tags.album ? { album: tags.album } : {}),
+                  ...(tags.genre ? { genre: tags.genre } : {}),
+                });
               });
             }
           }

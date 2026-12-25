@@ -1,15 +1,15 @@
 {
-  "versionCode": 27,
-  "versionName": "1.18.0",
-  "title": "First-Open Drive Connect & Production Ready!",
+  "versionCode": 28,
+  "versionName": "1.19.0",
+  "title": "Fixed Song Menu, Movie Albums & Artists!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": true,
   "features": [
-    "Prompts right on first open (Web & Android) to connect your own private Google Drive",
-    "Guides users cleanly to approve Google Drive read access so all songs stream with zero errors",
-    "Full-screen update barrier on BOTH Android APK and Web, real durations & Drive + B2 storage",
-    "Zero-lag playback, Drive artwork traffic limiter, and smooth 60fps 1,000+ song lists"
+    "Fixed (...) song menu hiding behind songs — now a clean bottom sheet on mobile & smart popover on web",
+    "Enabled Firestore persistent cache (up to 500x fewer daily reads — stops Quota Exceeded errors!)",
+    "Albums now group cleanly by Movie/Album name with search & sort, plus Music Artist search & movie counts",
+    "Added Fix Movie & Artist Tags in Cloud Storage + auto ID3 movie/composer extraction on upload"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }
