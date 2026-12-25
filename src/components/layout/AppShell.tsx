@@ -6,6 +6,7 @@ import { BottomPlayer } from '@/components/player/BottomPlayer';
 import { ExpandedPlayer } from '@/components/player/ExpandedPlayer';
 import { QueueDrawer } from '@/components/player/QueueDrawer';
 import { WithoutLogo } from '@/components/common/WithoutLogo';
+import { DriveConnectPrompt } from '@/components/common/DriveConnectPrompt';
 import { usePlayer } from '@/contexts/PlayerContext';
 import { cn } from '@/utils/cn';
 
@@ -104,6 +105,7 @@ export function AppShell() {
       <MobileBottomNav />
       <QueueDrawer />
       <ExpandedPlayer />
+      <DriveConnectPrompt />
     </div>
   );
 }

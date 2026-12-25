@@ -1,15 +1,15 @@
 {
-  "versionCode": 26,
-  "versionName": "1.17.1",
-  "title": "All-in-One Production Update!",
+  "versionCode": 27,
+  "versionName": "1.18.0",
+  "title": "First-Open Drive Connect & Production Ready!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": true,
   "features": [
-    "Full-screen update barrier now works reliably on BOTH Android APK and Web",
-    "All 1,079 Google Drive songs show real track durations (plus instant save on play)",
-    "Home, Sidebar, and Profile show both Google Drive and Backblaze B2 storage usage",
-    "Zero-lag playback, Drive artwork traffic limiter, and CORS-free native updates"
+    "Prompts right on first open (Web & Android) to connect your own private Google Drive",
+    "Guides users cleanly to approve Google Drive read access so all songs stream with zero errors",
+    "Full-screen update barrier on BOTH Android APK and Web, real durations & Drive + B2 storage",
+    "Zero-lag playback, Drive artwork traffic limiter, and smooth 60fps 1,000+ song lists"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }
