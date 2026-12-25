@@ -119,6 +119,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const urlExpiresAtRef = useRef<number>(0);
   const lastHistoryWriteRef = useRef<number>(0);
   const refreshAttemptsRef = useRef<number>(0);
+  const playRequestIdRef = useRef<number>(0);
   const playSongInternalRef = useRef<(song: Song, startAt?: number) => Promise<void>>(async () => undefined);
   const playNextRef = useRef<() => Promise<void>>(async () => undefined);
   const playPreviousRef = useRef<() => Promise<void>>(async () => undefined);
@@ -332,35 +333,49 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const playSongInternal = useCallback(
     async (song: Song, startPositionSec = 0) => {
       if (!user || !engineRef.current) return;
+      const reqId = ++playRequestIdRef.current;
       refreshAttemptsRef.current = 0;
       setError(null);
       setIsBuffering(true);
       setCurrentSong(song);
-      // Immediately clear previous track's cover art so Song A never flashes on Song B
+      // Immediately clear previous track's cover art & silence previous audio (0 ms perceived latency!)
       setCurrentArtworkUrl(null);
       setCurrentTime(startPositionSec);
       setDuration(song.duration || 0);
+      void engineRef.current.pause();
 
       // Resolve artwork URL in parallel (non-blocking)
       const fallbackArtUrl = `${window.location.origin}/default-cover-512.png`;
       const artworkPromise = resolveArtworkUrl(song.artworkObjectKey, getIdToken).then((art) => {
-        if (currentSongRef.current?.songId === song.songId) {
+        if (playRequestIdRef.current === reqId && currentSongRef.current?.songId === song.songId) {
           setCurrentArtworkUrl(art);
         }
         return art;
       });
 
-      // Pre-warm the next track in the queue asynchronously for instant transitions (B2 tracks only)
-      const warmNextTrack = () => {
+      // Pre-warm nearby queue tracks (next 3 & previous 2 B2 songs) so rapid skipping hits RAM in 0 ms
+      const warmNearbyTracks = () => {
+        if (playRequestIdRef.current !== reqId) return;
         const q = queueRef.current;
         if (q.length <= 1) return;
-        const nextIdx = (queueIndexRef.current + 1) % q.length;
-        const nextSong = q[nextIdx];
-        if (!nextSong || nextSong.songId === song.songId) return;
-        if (nextSong.storageProvider === 'gdrive' || isGdriveKey(nextSong.r2ObjectKey)) return;
-        void prefetchStreamUrls([nextSong.songId], getIdToken).then(() => {
-          const cachedNext = getCachedStreamUrl(nextSong.songId);
-          if (cachedNext && engineRef.current) {
+        const idx = queueIndexRef.current;
+        const nearbyIds: string[] = [];
+        for (const offset of [1, 2, 3, -1, -2]) {
+          const wrapped = (idx + offset + q.length) % q.length;
+          const candidate = q[wrapped];
+          if (
+            candidate &&
+            candidate.songId !== song.songId &&
+            candidate.storageProvider !== 'gdrive' &&
+            !isGdriveKey(candidate.r2ObjectKey)
+          ) {
+            nearbyIds.push(candidate.songId);
+          }
+        }
+        if (nearbyIds.length === 0) return;
+        void prefetchStreamUrls(nearbyIds, getIdToken).then(() => {
+          const cachedNext = getCachedStreamUrl(nearbyIds[0]);
+          if (cachedNext && engineRef.current && playRequestIdRef.current === reqId) {
             engineRef.current.preloadNext(cachedNext.url);
           }
         });
@@ -381,17 +396,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             urlExpiresAtRef.current = 0; // In-memory Blob URL does not expire
           }
         } else {
-          // Fast path: if the short-lived signed URL is already cached in memory, start IMMEDIATELY
+          // Fast path: if signed URL is already cached in RAM, start IMMEDIATELY (0 ms Worker wait!)
           const signed = getCachedStreamUrl(song.songId) || (await fetchStreamUrlCached(song.songId, getIdToken));
           streamUrl = signed.url;
           urlExpiresAtRef.current = signed.expiresAt;
         }
 
-        // On native Android, wait briefly if artwork is already cached (skip WebView blob: URLs for Media3)
+        // Ignore stale async finishes if user already tapped another song
+        if (playRequestIdRef.current !== reqId) return;
+
+        // On native Android, wait briefly (150ms max) for non-blob artwork so skipping feels instant
         const resolvedArt =
           engineRef.current.platform === 'android-media3'
-            ? await Promise.race([artworkPromise, new Promise<null>((r) => setTimeout(() => r(null), 400))])
+            ? await Promise.race([artworkPromise, new Promise<null>((r) => setTimeout(() => r(null), 150))])
             : null;
+        if (playRequestIdRef.current !== reqId) return;
         const artUrl =
           resolvedArt && !resolvedArt.startsWith('blob:') ? resolvedArt : fallbackArtUrl;
         await engineRef.current.loadAndPlay({
@@ -403,10 +422,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           volume: mutedRef.current ? 0 : volumeRef.current,
           autoPlay: true,
         });
+        if (playRequestIdRef.current !== reqId) return;
         lastHistoryWriteRef.current = Date.now();
         void recordPlaybackHistory(user.uid, song.songId, startPositionSec, true).catch(() => undefined);
-        window.setTimeout(warmNextTrack, 1200);
+        window.setTimeout(warmNearbyTracks, 400);
       } catch (err) {
+        if (playRequestIdRef.current !== reqId) return;
         setIsBuffering(false);
         setIsPlaying(false);
         const msg = err instanceof Error ? err.message : 'Unable to start cloud stream.';

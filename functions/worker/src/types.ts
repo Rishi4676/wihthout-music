@@ -15,9 +15,13 @@ export interface Env {
   MAX_FILE_SIZE_BYTES?: string;
   MAX_ARTWORK_SIZE_BYTES?: string;
   DEFAULT_STORAGE_QUOTA_BYTES?: string;
+  SOFT_STORAGE_THRESHOLD_BYTES?: string;
+  AFTER_THRESHOLD_MAX_FILE_SIZE_BYTES?: string;
   UPLOAD_URL_TTL_SECONDS?: string;
   PLAYBACK_URL_TTL_SECONDS?: string;
   REQUIRE_EMAIL_VERIFICATION?: string;
+  MAINTENANCE_MODE?: string;
+  MAINTENANCE_MESSAGE?: string;
 
   // Secrets (configured via `wrangler secret put`)
   S3_ACCESS_KEY_ID?: string;

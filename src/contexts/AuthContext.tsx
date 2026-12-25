@@ -156,6 +156,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const auth = getFirebaseAuth();
     if (Capacitor.isNativePlatform()) {
       try {
+        // Clear any cached Google account selection so Android ALWAYS shows the account picker.
+        await FirebaseAuthentication.signOut().catch(() => undefined);
         const result = await FirebaseAuthentication.signInWithGoogle({
           useCredentialManager: false,
         });

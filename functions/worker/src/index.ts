@@ -88,12 +88,19 @@ export default {
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
     try {
-      // Public health check
+      const isMaintenance = env.MAINTENANCE_MODE?.toLowerCase() === 'true';
+      const maintenanceMessage =
+        env.MAINTENANCE_MESSAGE ||
+        'WITHOUT is currently updating. Music playback is paused briefly — please check back in a moment.';
+
+      // Public health check (also exposes live maintenance flag for installed Web & Android apps)
       if (request.method === 'GET' && path === '/health') {
         const provider = env.STORAGE_PROVIDER?.toLowerCase() === 'r2' ? 'r2' : 'b2';
         return jsonResponse(
           {
-            ok: true,
+            ok: !isMaintenance,
+            maintenance: isMaintenance,
+            maintenanceMessage: isMaintenance ? maintenanceMessage : null,
             service: 'without-api',
             provider,
             timestamp: Date.now(),
@@ -112,10 +119,16 @@ export default {
         throw new HttpError(404, 'Endpoint not found.', 'NOT_FOUND');
       }
 
+      if (isMaintenance) {
+        throw new HttpError(503, maintenanceMessage, 'MAINTENANCE');
+      }
+
       const user = await verifyFirebaseToken(request, env);
       enforceRateLimit(`uid:${user.uid}`, 180, 60_000);
 
-      const maxFileSize = getConfigNumber(env.MAX_FILE_SIZE_BYTES, 250 * 1024 * 1024);
+      const maxFileSize = getConfigNumber(env.MAX_FILE_SIZE_BYTES, 9_000_000_000);
+      const softThreshold = getConfigNumber(env.SOFT_STORAGE_THRESHOLD_BYTES, 9_000_000_000);
+      const afterThresholdMax = getConfigNumber(env.AFTER_THRESHOLD_MAX_FILE_SIZE_BYTES, 10 * 1024 * 1024);
       const maxArtworkSize = getConfigNumber(env.MAX_ARTWORK_SIZE_BYTES, 5 * 1024 * 1024);
       const defaultQuota = getConfigNumber(env.DEFAULT_STORAGE_QUOTA_BYTES, 10_000_000_000);
       const uploadTtl = getConfigNumber(env.UPLOAD_URL_TTL_SECONDS, 900);
@@ -145,7 +158,7 @@ export default {
         if (!Number.isFinite(fileSize) || fileSize <= 0 || fileSize > maxFileSize) {
           throw new HttpError(
             400,
-            `File size must be between 1 byte and ${Math.round(maxFileSize / (1024 * 1024))} MB.`,
+            'File size must be greater than 0 bytes and within available cloud space.',
             'INVALID_FILE_SIZE'
           );
         }
@@ -168,6 +181,15 @@ export default {
             ? profile.storageQuota
             : defaultQuota;
         const usage = await computeUserStorageUsage(env, user.uid);
+
+        // Dynamic per-file limit: unlimited (< 9 GB used), then max 10 MB per file (>= 9 GB used).
+        if (usage.totalBytes >= softThreshold && fileSize > afterThresholdMax) {
+          throw new HttpError(
+            413,
+            `Storage has passed 9 GB — uploads are now limited to ${Math.round(afterThresholdMax / (1024 * 1024))} MB per file.`,
+            'FILE_SIZE_LIMIT_AFTER_THRESHOLD'
+          );
+        }
 
         if (usage.totalBytes + fileSize + artworkBytes > quota) {
           throw new HttpError(

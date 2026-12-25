@@ -5,6 +5,7 @@ import { LibraryProvider } from '@/contexts/LibraryContext';
 import { UploadProvider } from '@/contexts/UploadContext';
 import { PlayerProvider } from '@/contexts/PlayerContext';
 import { ProtectedRoute } from '@/components/common/ProtectedRoute';
+import { MaintenanceGate } from '@/components/common/MaintenanceGate';
 import { AppShell } from '@/components/layout/AppShell';
 import { LoginPage } from '@/pages/Login/LoginPage';
 import { SignupPage } from '@/pages/Signup/SignupPage';
@@ -32,6 +33,7 @@ export function App() {
           <LibraryProvider>
             <UploadProvider>
               <PlayerProvider>
+                <MaintenanceGate>
                 <Routes>
                   {/* Public / Auth Routes */}
                   <Route path="/setup" element={<SetupRequiredPage />} />
@@ -66,6 +68,7 @@ export function App() {
 
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
+                </MaintenanceGate>
               </PlayerProvider>
             </UploadProvider>
           </LibraryProvider>

@@ -26,12 +26,20 @@ S3_REGION = "us-east-005"
 ALLOWED_ORIGINS = "https://without-music.pages.dev,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,https://localhost,capacitor://localhost"
 
 # Storage guardrails (bytes)
-MAX_FILE_SIZE_BYTES = "262144000"            # 250 MB per audio file
-MAX_ARTWORK_SIZE_BYTES = "5242880"           # 5 MB per artwork image
-DEFAULT_STORAGE_QUOTA_BYTES = "10000000000"  # 10 GB free-tier monitoring target
-UPLOAD_URL_TTL_SECONDS = "900"               # 15 min presigned PUT URL
-PLAYBACK_URL_TTL_SECONDS = "1800"            # 30 min presigned GET URL (still short-lived & private)
+# No 250 MB cap below 9 GB used; once 9 GB is reached, per-file cap drops to 10 MB.
+MAX_FILE_SIZE_BYTES = "9000000000"                  # 9 GB hard ceiling (< 9 GB used)
+SOFT_STORAGE_THRESHOLD_BYTES = "9000000000"         # 9 GB threshold
+AFTER_THRESHOLD_MAX_FILE_SIZE_BYTES = "10485760"    # 10 MB max per file after 9 GB used
+MAX_ARTWORK_SIZE_BYTES = "5242880"                  # 5 MB per artwork image
+DEFAULT_STORAGE_QUOTA_BYTES = "10000000000"         # 10 GB free-tier monitoring target
+UPLOAD_URL_TTL_SECONDS = "900"                      # 15 min presigned PUT URL
+PLAYBACK_URL_TTL_SECONDS = "1800"                   # 30 min presigned GET URL (still short-lived & private)
 REQUIRE_EMAIL_VERIFICATION = "true"
+
+# Set MAINTENANCE_MODE = "true" and deploy Worker while performing app updates.
+# Installed web/Android apps automatically pause music and display the Under Maintenance screen.
+MAINTENANCE_MODE = "false"
+MAINTENANCE_MESSAGE = "WITHOUT is currently updating. Music playback is paused briefly — please check back in a moment."
 
 # Required secrets (set via `npx wrangler secret put <NAME>`, NEVER commit to git):
 # - S3_ACCESS_KEY_ID        (Backblaze B2 Application Key ID, or R2 Access Key ID)

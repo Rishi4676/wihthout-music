@@ -75,7 +75,7 @@ class WithoutPlaybackService : MediaSessionService() {
         }
 
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 45_000, 2_000, 4_000)
+            .setBufferDurationsMs(8_000, 35_000, 750, 1_500)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 

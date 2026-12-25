@@ -91,6 +91,8 @@ export function clearDriveSession(): void {
  */
 export async function connectGoogleDrive(): Promise<string> {
   if (Capacitor.isNativePlatform()) {
+    // Force Android account picker so the user always chooses which Google account to connect.
+    await FirebaseAuthentication.signOut().catch(() => undefined);
     const result = await FirebaseAuthentication.signInWithGoogle({
       scopes: [DRIVE_SCOPE],
       useCredentialManager: false,

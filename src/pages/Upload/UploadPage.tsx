@@ -13,11 +13,17 @@ import {
   X,
 } from 'lucide-react';
 import { useUploads } from '@/contexts/UploadContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import { connectGoogleDrive, isDriveConnected } from '@/services/storage/googleDriveService';
 import { OPTIMIZATION_PRESETS, type OptimizationPreset } from '@/services/storage/audioOptimizer';
 import { canPlayOpus } from '@/utils/audioValidation';
-import { GENRE_OPTIONS, MAX_AUDIO_FILE_SIZE_BYTES, SUPPORTED_AUDIO_EXTENSIONS } from '@/utils/constants';
+import {
+  AFTER_THRESHOLD_MAX_FILE_SIZE_BYTES,
+  GENRE_OPTIONS,
+  SOFT_STORAGE_THRESHOLD_BYTES,
+  SUPPORTED_AUDIO_EXTENSIONS,
+} from '@/utils/constants';
 import { formatBytes } from '@/utils/format';
 import { cn } from '@/utils/cn';
 
@@ -37,7 +43,9 @@ export function UploadPage() {
     removeTask,
     clearCompleted,
   } = useUploads();
+  const { profile } = useAuth();
   const toast = useToast();
+  const overSoftCap = (profile?.storageUsed ?? 0) >= SOFT_STORAGE_THRESHOLD_BYTES;
   const [dragging, setDragging] = useState(false);
   const [connectingDrive, setConnectingDrive] = useState(false);
   const [driveConnected, setDriveConnected] = useState(() => isDriveConnected());
@@ -218,8 +226,12 @@ export function UploadPage() {
           Drop your audio files here, or click to browse
         </h2>
         <p className="mt-2 text-xs text-zinc-400">
-          Supported: {SUPPORTED_AUDIO_EXTENSIONS.map((e) => e.toUpperCase()).join(', ')} · Up to{' '}
-          {Math.round(MAX_AUDIO_FILE_SIZE_BYTES / (1024 * 1024))} MB per file (multipart above 50 MB)
+          Supported: {SUPPORTED_AUDIO_EXTENSIONS.map((e) => e.toUpperCase()).join(', ')} ·{' '}
+          {storageTarget === 'gdrive'
+            ? 'No per-file limit (uses your 15 GB Google Drive · resumable upload)'
+            : overSoftCap
+              ? `9 GB+ used — max ${Math.round(AFTER_THRESHOLD_MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB per file`
+              : 'No file size limit under 9 GB (max 10 MB/file after 9 GB · multipart above 50 MB)'}
         </p>
         {!opusSupported && (
           <p className="mt-2 text-[11px] text-amber-300">

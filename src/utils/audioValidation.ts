@@ -1,6 +1,7 @@
 import {
+  AFTER_THRESHOLD_MAX_FILE_SIZE_BYTES,
   MAX_ARTWORK_FILE_SIZE_BYTES,
-  MAX_AUDIO_FILE_SIZE_BYTES,
+  SOFT_STORAGE_THRESHOLD_BYTES,
   SUPPORTED_ARTWORK_MIME_TYPES,
   SUPPORTED_AUDIO_EXTENSIONS,
   SUPPORTED_AUDIO_MIME_TYPES,
@@ -31,7 +32,10 @@ export function resolveAudioMimeType(file: File): string {
   return EXTENSION_MIME_FALLBACK[ext] || file.type || 'application/octet-stream';
 }
 
-export function validateAudioFile(file: File): { valid: boolean; error?: string; mimeType?: string } {
+export function validateAudioFile(
+  file: File,
+  currentStorageUsedBytes = 0
+): { valid: boolean; error?: string; mimeType?: string } {
   const ext = getFileExtension(file.name);
   const isSupportedExt = (SUPPORTED_AUDIO_EXTENSIONS as readonly string[]).includes(ext);
   const mimeType = resolveAudioMimeType(file);
@@ -48,10 +52,13 @@ export function validateAudioFile(file: File): { valid: boolean; error?: string;
     return { valid: false, error: 'The selected file is empty (0 bytes).' };
   }
 
-  if (file.size > MAX_AUDIO_FILE_SIZE_BYTES) {
+  if (
+    currentStorageUsedBytes >= SOFT_STORAGE_THRESHOLD_BYTES &&
+    file.size > AFTER_THRESHOLD_MAX_FILE_SIZE_BYTES
+  ) {
     return {
       valid: false,
-      error: `File exceeds the ${Math.round(MAX_AUDIO_FILE_SIZE_BYTES / (1024 * 1024))} MB per-file upload limit.`,
+      error: `Storage has passed 9 GB — uploads are now limited to ${Math.round(AFTER_THRESHOLD_MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB per file.`,
     };
   }
 

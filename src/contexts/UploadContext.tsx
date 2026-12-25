@@ -63,7 +63,7 @@ interface UploadContextValue {
 const UploadContext = createContext<UploadContextValue | null>(null);
 
 export function UploadProvider({ children }: { children: React.ReactNode }) {
-  const { user, getIdToken } = useAuth();
+  const { user, profile, getIdToken } = useAuth();
   const { songs } = useLibrary();
   const toast = useToast();
   const [tasks, setTasks] = useState<UploadTask[]>([]);
@@ -100,8 +100,9 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       const files = Array.from(incoming);
       const newTasks: UploadTask[] = [];
 
+      const usedBytes = profile?.storageUsed ?? 0;
       for (const file of files) {
-        const validation = validateAudioFile(file);
+        const validation = validateAudioFile(file, storageTarget === 'b2' ? usedBytes : 0);
         const parsed = parseFilenameMetadata(file.name);
         const duplicateWarning = detectDuplicateSong(songs, parsed.title, parsed.artist, file.size);
         const id = `upl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -141,7 +142,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [songs, patchTask]
+    [songs, patchTask, profile?.storageUsed, storageTarget]
   );
 
   const updateTask = useCallback(
@@ -373,14 +374,17 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     async (id: string) => {
       const task = tasksRef.current.find((t) => t.id === id);
       if (!task) return;
-      const validation = validateAudioFile(task.file);
+      const validation = validateAudioFile(
+        task.file,
+        storageTarget === 'b2' ? (profile?.storageUsed ?? 0) : 0
+      );
       if (!validation.valid) {
         patchTask(id, { status: 'error', error: validation.error || 'Unsupported file' });
         return;
       }
       await startUpload(id);
     },
-    [patchTask, startUpload]
+    [patchTask, profile?.storageUsed, startUpload, storageTarget]
   );
 
   const removeTask = useCallback((id: string) => {
