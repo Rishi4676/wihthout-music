@@ -13,9 +13,11 @@ const ICON_COLOR = '#8B5CF6';
 const DAILY_IDS = [9001, 9002, 9003, 9004, 9005];
 const COMEBACK_ID = 9010;
 const UPDATE_NOTIFY_ID = 9100;
+const UPLOAD_DONE_NOTIFY_ID = 9102;
 const TEST_INSTANT_ID = 9099;
 const TEST_AFTER_CLOSE_ID = 9098;
 const LAST_NOTIFIED_UPDATE_KEY = 'without_notified_update_version_v1';
+const PERMISSION_ASKED_KEY = 'without_notif_permission_asked_v1';
 const SYNC_THROTTLE_MS = 30 * 60_000;
 
 let lastDailySyncAt = 0;
@@ -284,8 +286,67 @@ async function ensureUpdateChannel() {
 }
 
 /**
+ * Requests Android 13+ POST_NOTIFICATIONS (or Web Notification) permission cleanly ONCE
+ * after sign-in so background reminders & closed-app update alerts actually work.
+ */
+export async function requestNotificationPermissionOnce(): Promise<boolean> {
+  try {
+    if (localStorage.getItem(PERMISSION_ASKED_KEY) === 'true') {
+      if (Capacitor.isNativePlatform()) {
+        const perm = await LocalNotifications.checkPermissions();
+        return perm.display === 'granted';
+      }
+      return typeof Notification !== 'undefined' && Notification.permission === 'granted';
+    }
+    localStorage.setItem(PERMISSION_ASKED_KEY, 'true');
+  } catch {
+    // Ignore storage quota errors
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await ensureAndroidChannel();
+      await ensureUpdateChannel();
+      let perm = await LocalNotifications.checkPermissions();
+      if (perm.display !== 'granted') {
+        perm = await LocalNotifications.requestPermissions();
+      }
+      return perm.display === 'granted';
+    } catch {
+      return false;
+    }
+  }
+
+  if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+    const res = await Notification.requestPermission().catch(() => 'denied');
+    return res === 'granted';
+  }
+  return typeof Notification !== 'undefined' && Notification.permission === 'granted';
+}
+
+export async function getExactAlarmGranted(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return true;
+  try {
+    const res = await LocalNotifications.checkExactNotificationSetting();
+    return res.exact_alarm === 'granted';
+  } catch {
+    return true;
+  }
+}
+
+export async function openExactAlarmSettings(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return true;
+  try {
+    const res = await LocalNotifications.changeExactNotificationSetting();
+    return res.exact_alarm === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Sends a real system notification (once per version) when a new app or web update is pushed.
- * Works on both Android (LocalNotifications) and Web/PWA (Service Worker notification).
+ * Only marks the version as notified AFTER permission is confirmed and scheduling succeeds!
  */
 export async function notifyUpdateAvailable(params: {
   versionKey: string;
@@ -296,11 +357,11 @@ export async function notifyUpdateAvailable(params: {
     if (localStorage.getItem(LAST_NOTIFIED_UPDATE_KEY) === params.versionKey) {
       return false;
     }
-    localStorage.setItem(LAST_NOTIFIED_UPDATE_KEY, params.versionKey);
   } catch {
     // Continue even if localStorage is unavailable
   }
 
+  let delivered = false;
   if (Capacitor.isNativePlatform()) {
     try {
       await ensureUpdateChannel();
@@ -321,13 +382,65 @@ export async function notifyUpdateAvailable(params: {
           },
         ],
       });
-      return true;
+      delivered = true;
     } catch {
       return false;
     }
+  } else {
+    delivered = await showWebNotification(params.title, params.body);
   }
 
-  return await showWebNotification(params.title, params.body);
+  if (delivered) {
+    try {
+      localStorage.setItem(LAST_NOTIFIED_UPDATE_KEY, params.versionKey);
+    } catch {
+      // Ignore
+    }
+  }
+  return delivered;
+}
+
+/**
+ * Notifies the user when a large batch upload finishes (especially useful when minimized).
+ */
+export async function notifyBatchUploadComplete(okCount: number, failCount: number): Promise<void> {
+  const title =
+    failCount === 0
+      ? `Upload Complete · ${okCount} Songs Ready`
+      : `Upload Finished · ${okCount} Done, ${failCount} Failed`;
+  const body =
+    failCount === 0
+      ? 'Your music batch is safely in the cloud and ready to stream.'
+      : 'Open WITHOUT Upload tab to retry any skipped tracks.';
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await ensureAndroidChannel();
+      const perm = await LocalNotifications.checkPermissions();
+      if (perm.display !== 'granted') return;
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: UPLOAD_DONE_NOTIFY_ID,
+            title,
+            body,
+            channelId: CHANNEL_ID,
+            smallIcon: SMALL_ICON,
+            iconColor: ICON_COLOR,
+            autoCancel: true,
+            schedule: { at: new Date(Date.now() + 300), allowWhileIdle: true },
+          },
+        ],
+      });
+    } catch {
+      // Ignore
+    }
+    return;
+  }
+
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    await showWebNotification(title, body);
+  }
 }
 
 async function showWebNotification(title: string, body: string): Promise<boolean> {

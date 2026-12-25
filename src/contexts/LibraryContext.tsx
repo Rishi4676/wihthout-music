@@ -13,6 +13,7 @@ import { clearArtworkUrlCache } from '@/services/storage/artworkCache';
 import { clearStreamUrlCache, prefetchStreamUrls } from '@/services/music/streamUrlCache';
 import {
   cancelComebackReminder,
+  requestNotificationPermissionOnce,
   scheduleComebackReminder,
   syncDailyMusicReminders,
 } from '@/services/notifications/musicReminders';
@@ -107,6 +108,10 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
     setLoading(true);
     setError(null);
+    // Ask notification permission cleanly once after sign-in so closed-app & update alerts work
+    void requestNotificationPermissionOnce().then((granted) => {
+      if (granted) void syncDailyMusicReminders(historyRef.current, songsRef.current, false, true);
+    });
     let loadedCount = 0;
     const markLoaded = () => {
       loadedCount += 1;

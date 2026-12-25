@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Cloud,
+  Gauge,
   HardDrive,
   ImagePlus,
   Loader2,
@@ -16,7 +17,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { useUploads } from '@/contexts/UploadContext';
+import { useUploads, type LiveTaskProgress } from '@/contexts/UploadContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import {
@@ -55,6 +56,7 @@ function formatEta(seconds: number): string {
 
 interface UploadTaskRowProps {
   task: UploadTask;
+  liveProgress?: LiveTaskProgress;
   compactMode: boolean;
   onStart: (id: string) => void;
   onCancel: (id: string) => void;
@@ -68,6 +70,7 @@ interface UploadTaskRowProps {
 
 const UploadTaskRow = memo(function UploadTaskRow({
   task,
+  liveProgress,
   compactMode,
   onStart,
   onCancel,
@@ -84,17 +87,19 @@ const UploadTaskRow = memo(function UploadTaskRow({
   const canEdit =
     task.status === 'queued' || task.status === 'error' || task.status === 'canceled';
 
+  const progress = liveProgress ? liveProgress.progress : task.progress;
+  const uploadedBytes = liveProgress ? liveProgress.uploadedBytes : task.uploadedBytes;
+  const totalBytes = liveProgress?.totalBytes || task.totalBytes;
+  const speed = liveProgress ? liveProgress.speedBps : task.speedBps || 0;
+
   const statusLine = (() => {
     if (task.status === 'queued') return 'Ready to upload';
-    if (task.status === 'optimizing') {
-      return `Optimizing audio · ${task.progress}%`;
-    }
+    if (task.status === 'optimizing') return `Optimizing audio · ${progress}%`;
     if (task.status === 'authorizing') return 'Authorizing...';
     if (task.status === 'uploading') {
-      const speed = task.speedBps && task.speedBps > 0 ? task.speedBps : 0;
-      const remaining = Math.max(0, task.totalBytes - task.uploadedBytes);
+      const remaining = Math.max(0, totalBytes - uploadedBytes);
       const eta = speed > 0 ? formatEta(Math.round(remaining / speed)) : '';
-      return `Uploading · ${task.progress}% (${formatBytes(task.uploadedBytes, 1)} / ${formatBytes(task.totalBytes, 1)})${
+      return `${progress}% · ${formatBytes(uploadedBytes, 1)} / ${formatBytes(totalBytes, 1)}${
         speed > 0 ? ` · ${formatBytes(speed, 1)}/s` : ''
       }${eta ? ` · ${eta}` : ''}`;
     }
@@ -109,10 +114,11 @@ const UploadTaskRow = memo(function UploadTaskRow({
   })();
 
   const showInputs = canEdit && (!compactMode || expanded);
+  const scaleRatio = task.status === 'completed' ? 1 : Math.min(1, Math.max(0, progress / 100));
 
   return (
-    <div className="rounded-2xl border border-white/[0.08] bg-charcoal/80 p-3.5 md:p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
+    <div className="cv-row rounded-2xl border border-white/[0.08] bg-charcoal/80 p-3 sm:p-3.5 space-y-2.5">
+      <div className="flex items-center justify-between gap-2.5">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <p className="truncate text-sm font-medium text-white">{task.title || task.file.name}</p>
@@ -134,7 +140,7 @@ const UploadTaskRow = memo(function UploadTaskRow({
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {canEdit && compactMode && (
             <button
               type="button"
@@ -143,14 +149,14 @@ const UploadTaskRow = memo(function UploadTaskRow({
               aria-label="Edit metadata"
             >
               <Pencil className="h-3.5 w-3.5" />
-              {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
             </button>
           )}
           {task.status === 'queued' && (
             <button
               type="button"
               onClick={() => onStart(task.id)}
-              className="btn-primary py-1.5 px-3 text-xs"
+              className="btn-primary py-1.5 px-2.5 text-xs"
             >
               Upload
             </button>
@@ -159,23 +165,23 @@ const UploadTaskRow = memo(function UploadTaskRow({
             <button
               type="button"
               onClick={() => onCancel(task.id)}
-              className="btn-secondary py-1.5 px-3 text-xs text-rose-300"
+              className="btn-secondary py-1.5 px-2.5 text-xs text-rose-300"
+              aria-label="Cancel upload"
             >
               <X className="h-3.5 w-3.5" />
-              Cancel
             </button>
           )}
           {(task.status === 'error' || task.status === 'canceled') && (
             <button
               type="button"
               onClick={() => onRetry(task.id)}
-              className="btn-secondary py-1.5 px-3 text-xs"
+              className="btn-secondary py-1.5 px-2.5 text-xs"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Retry
+              <span className="hidden sm:inline">Retry</span>
             </button>
           )}
-          {task.status === 'completed' && <CheckCircle2 className="h-5 w-5 text-emerald-400" />}
+          {task.status === 'completed' && <CheckCircle2 className="h-4.5 w-4.5 text-emerald-400 mr-0.5" />}
           {isBusy && <Loader2 className="h-4 w-4 animate-spin text-violet-400" />}
           <button
             type="button"
@@ -188,14 +194,15 @@ const UploadTaskRow = memo(function UploadTaskRow({
         </div>
       </div>
 
+      {/* GPU-composited progress bar (transform: scaleX avoids browser reflow!) */}
       {(isBusy || task.status === 'completed') && (
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
           <div
             className={cn(
-              'h-full rounded-full transition-all duration-200',
+              'gpu-progress-fill h-full w-full rounded-full',
               task.status === 'completed' ? 'bg-emerald-400' : 'bg-brand-gradient'
             )}
-            style={{ width: `${task.status === 'completed' ? 100 : task.progress}%` }}
+            style={{ transform: `scaleX(${scaleRatio})` }}
           />
         </div>
       )}
@@ -259,9 +266,11 @@ const UploadTaskRow = memo(function UploadTaskRow({
 export function UploadPage() {
   const {
     tasks,
+    progressMap,
     isBatchRunning,
     isQueueing,
     queueStats,
+    adaptiveLabel,
     qualityPreset,
     setQualityPreset,
     storageTarget,
@@ -295,7 +304,6 @@ export function UploadPage() {
     return onDriveStateChange(() => setDriveConnected(isDriveConnected(user?.uid)));
   }, [user?.uid]);
 
-  // Reset pagination when switching filter tabs
   useEffect(() => {
     setVisibleLimit(PAGE_SIZE);
   }, [activeTab]);
@@ -330,10 +338,11 @@ export function UploadPage() {
   };
 
   const compactMode = queueStats.total > AUTO_EXPAND_LIMIT;
-  const overallPercent =
+  const overallRatio =
     queueStats.totalBytes > 0
-      ? Math.min(100, Math.round((queueStats.uploadedBytes / queueStats.totalBytes) * 100))
+      ? Math.min(1, Math.max(0, queueStats.uploadedBytes / queueStats.totalBytes))
       : 0;
+  const overallPercent = Math.round(overallRatio * 100);
   const overallEta =
     queueStats.totalSpeedBps > 0
       ? formatEta(
@@ -343,10 +352,8 @@ export function UploadPage() {
         )
       : '';
 
-  // Filter & slice tasks so the DOM stays under 40 rows even with 1,000+ songs queued!
   const filteredTasks = useMemo(() => {
     if (activeTab === 'all') {
-      // Pin active uploads at top so users always see live progress immediately
       const active: UploadTask[] = [];
       const rest: UploadTask[] = [];
       for (const t of tasks) {
@@ -384,12 +391,13 @@ export function UploadPage() {
   const remainingCount = Math.max(0, filteredTasks.length - visibleTasks.length);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-5 md:space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-3xl font-semibold text-white">Upload Music</h1>
-          <p className="mt-1 text-sm text-zinc-400">
-            Smooth parallel cloud uploads — select 1 song or 1,000+ with zero lag.
+          <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white">Upload Music</h1>
+          <p className="mt-1 inline-flex items-center gap-1.5 text-xs sm:text-sm text-zinc-400">
+            <Gauge className="h-3.5 w-3.5 text-violet-300 shrink-0" />
+            <span>{adaptiveLabel} · Zero-lag engine for 1,000+ songs</span>
           </p>
         </div>
 
@@ -420,7 +428,11 @@ export function UploadPage() {
             </button>
           ) : (
             queueStats.queued > 0 && (
-              <button type="button" onClick={() => void startAllQueued()} className="btn-primary py-2">
+              <button
+                type="button"
+                onClick={() => void startAllQueued()}
+                className="btn-primary py-2 flex-1 sm:flex-initial"
+              >
                 <UploadCloud className="h-4 w-4" />
                 Upload All ({queueStats.queued})
               </button>
@@ -429,7 +441,7 @@ export function UploadPage() {
         </div>
       </div>
 
-      {/* Storage Destination Picker */}
+      {/* Adaptive Storage Destination Picker */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <button
           type="button"
@@ -438,7 +450,7 @@ export function UploadPage() {
             if (!driveConnected) void handleConnectDrive();
           }}
           className={cn(
-            'flex items-start gap-3 rounded-2xl border p-4 text-left transition-all',
+            'flex items-start gap-3 rounded-2xl border p-3.5 sm:p-4 text-left transition-all',
             storageTarget === 'gdrive'
               ? 'border-violet-400/70 bg-violet-500/12 shadow-glow'
               : 'border-white/[0.08] bg-charcoal/70 hover:border-white/20'
@@ -456,15 +468,15 @@ export function UploadPage() {
               <span className="text-sm font-semibold text-white">My Google Drive</span>
               <span
                 className={cn(
-                  'rounded-full px-2 py-0.5 text-[10px] font-medium',
+                  'rounded-full px-2 py-0.5 text-[10px] font-medium shrink-0',
                   driveConnected ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/10 text-zinc-300'
                 )}
               >
-                {driveConnected ? 'Connected' : '15 GB Free Each'}
+                {driveConnected ? 'Connected' : '15 GB Free'}
               </span>
             </div>
             <p className="mt-1 text-xs text-zinc-400">
-              Stored privately in your own Google Drive <span className="text-zinc-200">WITHOUT Music</span> folder.
+              Private <span className="text-zinc-200">WITHOUT Music</span> folder in your Drive.
             </p>
           </div>
         </button>
@@ -473,7 +485,7 @@ export function UploadPage() {
           type="button"
           onClick={() => setStorageTarget('b2')}
           className={cn(
-            'flex items-start gap-3 rounded-2xl border p-4 text-left transition-all',
+            'flex items-start gap-3 rounded-2xl border p-3.5 sm:p-4 text-left transition-all',
             storageTarget === 'b2'
               ? 'border-violet-400/70 bg-violet-500/12 shadow-glow'
               : 'border-white/[0.08] bg-charcoal/70 hover:border-white/20'
@@ -485,21 +497,21 @@ export function UploadPage() {
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-white">Shared Cloud (B2)</span>
-              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-zinc-300">
+              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-zinc-300 shrink-0">
                 10 GB Shared
               </span>
             </div>
             <p className="mt-1 text-xs text-zinc-400">
-              Ultra-fast streaming &amp; seeking via private Backblaze B2 bucket.
+              Fastest streaming &amp; seeking via Backblaze B2.
             </p>
           </div>
         </button>
       </div>
 
-      {/* Storage Optimizer Quality Selector */}
-      <div className="rounded-2xl border border-violet-500/20 bg-gradient-to-r from-violet-950/35 via-charcoal/80 to-blue-950/25 p-4 md:p-5">
-        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div className="space-y-1">
+      {/* Optimizer Quality Selector */}
+      <div className="rounded-2xl border border-violet-500/20 bg-gradient-to-r from-violet-950/35 via-charcoal/80 to-blue-950/25 p-3.5 sm:p-4">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="space-y-0.5">
             <p className="inline-flex items-center gap-2 text-sm font-semibold text-white">
               <Sparkles className="h-4 w-4 text-violet-300" />
               Smart Cloud Storage Optimizer
@@ -533,7 +545,7 @@ export function UploadPage() {
         onDrop={handleDrop}
         onClick={() => fileInputRef.current?.click()}
         className={cn(
-          'cursor-pointer rounded-3xl border-2 border-dashed p-8 md:p-10 text-center transition-all duration-200',
+          'cursor-pointer rounded-3xl border-2 border-dashed p-6 sm:p-9 text-center transition-all duration-200',
           dragging
             ? 'border-violet-400 bg-violet-500/10 shadow-glow'
             : 'border-white/15 bg-charcoal/50 hover:border-violet-500/50 hover:bg-charcoal/80'
@@ -552,19 +564,19 @@ export function UploadPage() {
             }
           }}
         />
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft border border-violet-500/25 text-violet-300">
-          {isQueueing ? <Loader2 className="h-7 w-7 animate-spin" /> : <UploadCloud className="h-7 w-7" />}
+        <div className="mx-auto flex h-12 w-12 sm:h-14 sm:w-14 items-center justify-center rounded-2xl bg-brand-soft border border-violet-500/25 text-violet-300">
+          {isQueueing ? <Loader2 className="h-6 w-6 animate-spin" /> : <UploadCloud className="h-6 w-6" />}
         </div>
-        <h2 className="mt-4 font-display text-lg font-semibold text-white">
-          {isQueueing ? 'Preparing your songs smoothly...' : 'Drop your audio files here, or click to browse'}
+        <h2 className="mt-3.5 font-display text-base sm:text-lg font-semibold text-white">
+          {isQueueing ? 'Preparing your songs smoothly...' : 'Drop audio files here, or tap to browse'}
         </h2>
-        <p className="mt-1.5 text-xs text-zinc-400">
-          Supported: {SUPPORTED_AUDIO_EXTENSIONS.map((e) => e.toUpperCase()).join(', ')} ·{' '}
+        <p className="mt-1 text-xs text-zinc-400">
+          {SUPPORTED_AUDIO_EXTENSIONS.map((e) => e.toUpperCase()).join(', ')} ·{' '}
           {storageTarget === 'gdrive'
-            ? 'No per-file limit (uses your 15 GB Google Drive · batch-ready)'
+            ? 'Unlimited per file (15 GB Google Drive)'
             : overSoftCap
-              ? `9 GB+ used — max ${Math.round(AFTER_THRESHOLD_MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB per file`
-              : 'No file size limit under 9 GB (5× parallel chunks above 25 MB)'}
+              ? `9 GB+ used — max ${Math.round(AFTER_THRESHOLD_MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB/file`
+              : 'Parallel adaptive chunks above 25 MB'}
         </p>
         {!opusSupported && (
           <p className="mt-2 text-[11px] text-amber-300">
@@ -573,79 +585,93 @@ export function UploadPage() {
         )}
       </div>
 
-      {/* Live Batch Summary Bar (ideal for 100–1,000+ song queues) */}
+      {/* Adaptive Batch Stats Dashboard */}
       {queueStats.total > 0 && (
-        <div className="rounded-2xl border border-white/[0.08] bg-charcoal/85 p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-zinc-300">
-              <span className="font-semibold text-white">
-                {queueStats.completed} / {queueStats.total} uploaded ({overallPercent}%)
-              </span>
-              <span className="text-zinc-500">
-                {formatBytes(queueStats.uploadedBytes, 1)} / {formatBytes(queueStats.totalBytes, 1)}
-              </span>
-              {queueStats.totalSpeedBps > 0 && (
-                <span className="text-violet-300 font-medium">
-                  {formatBytes(queueStats.totalSpeedBps, 1)}/s{overallEta ? ` · ${overallEta}` : ''}
-                </span>
-              )}
+        <div className="rounded-2xl border border-white/[0.08] bg-charcoal/85 p-3.5 sm:p-4 space-y-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-xl bg-obsidian/70 border border-white/[0.05] px-3 py-2">
+              <p className="text-[10px] uppercase tracking-wider text-zinc-500">Progress</p>
+              <p className="text-sm font-semibold text-white tabular-nums">
+                {queueStats.completed} / {queueStats.total} ({overallPercent}%)
+              </p>
             </div>
-            {!isBatchRunning && (
-              <button
-                type="button"
-                onClick={clearAll}
-                className="text-[11px] text-zinc-500 hover:text-rose-300 transition"
-              >
-                Clear All
-              </button>
-            )}
+            <div className="rounded-xl bg-obsidian/70 border border-white/[0.05] px-3 py-2">
+              <p className="text-[10px] uppercase tracking-wider text-zinc-500">Data</p>
+              <p className="text-sm font-semibold text-white tabular-nums truncate">
+                {formatBytes(queueStats.uploadedBytes, 1)} / {formatBytes(queueStats.totalBytes, 1)}
+              </p>
+            </div>
+            <div className="rounded-xl bg-obsidian/70 border border-white/[0.05] px-3 py-2">
+              <p className="text-[10px] uppercase tracking-wider text-zinc-500">Speed</p>
+              <p className="text-sm font-semibold text-violet-300 tabular-nums">
+                {queueStats.totalSpeedBps > 0 ? `${formatBytes(queueStats.totalSpeedBps, 1)}/s` : '—'}
+              </p>
+            </div>
+            <div className="rounded-xl bg-obsidian/70 border border-white/[0.05] px-3 py-2">
+              <p className="text-[10px] uppercase tracking-wider text-zinc-500">ETA</p>
+              <p className="text-sm font-semibold text-emerald-300 tabular-nums truncate">
+                {overallEta || (queueStats.completed === queueStats.total ? 'Done' : '—')}
+              </p>
+            </div>
           </div>
 
           <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
             <div
               className={cn(
-                'h-full rounded-full transition-all duration-300',
+                'gpu-progress-fill h-full w-full rounded-full',
                 queueStats.completed === queueStats.total ? 'bg-emerald-400' : 'bg-brand-gradient'
               )}
-              style={{ width: `${overallPercent}%` }}
+              style={{ transform: `scaleX(${overallRatio})` }}
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            {(
-              [
-                { id: 'all', label: `All (${queueStats.total})` },
-                { id: 'active', label: `Active (${queueStats.active})` },
-                { id: 'queued', label: `Queued (${queueStats.queued})` },
-                { id: 'completed', label: `Done (${queueStats.completed})` },
-                { id: 'failed', label: `Failed (${queueStats.failed + queueStats.canceled})` },
-              ] as const
-            ).map((tab) => (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {(
+                [
+                  { id: 'all', label: `All (${queueStats.total})` },
+                  { id: 'active', label: `Active (${queueStats.active})` },
+                  { id: 'queued', label: `Queued (${queueStats.queued})` },
+                  { id: 'completed', label: `Done (${queueStats.completed})` },
+                  { id: 'failed', label: `Failed (${queueStats.failed + queueStats.canceled})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    'shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition',
+                    activeTab === tab.id
+                      ? 'bg-violet-500/25 text-violet-200 border border-violet-400/40'
+                      : 'bg-white/[0.04] text-zinc-400 border border-transparent hover:text-white'
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            {!isBatchRunning && (
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  'rounded-full px-3 py-1 text-[11px] font-medium transition',
-                  activeTab === tab.id
-                    ? 'bg-violet-500/25 text-violet-200 border border-violet-400/40'
-                    : 'bg-white/[0.04] text-zinc-400 border border-transparent hover:text-white'
-                )}
+                onClick={clearAll}
+                className="shrink-0 text-[11px] text-zinc-500 hover:text-rose-300 transition"
               >
-                {tab.label}
+                Clear All
               </button>
-            ))}
+            )}
           </div>
         </div>
       )}
 
-      {/* Windowed Upload Queue (max 40 DOM rows per page for smooth 60fps even with 1,000+ songs!) */}
+      {/* Windowed Upload Queue (max 40 DOM rows + content-visibility: auto) */}
       {visibleTasks.length > 0 && (
-        <div className="space-y-2.5">
+        <div className="space-y-2">
           {visibleTasks.map((task) => (
             <UploadTaskRow
               key={task.id}
               task={task}
+              liveProgress={progressMap[task.id]}
               compactMode={compactMode}
               onStart={handleStartRow}
               onCancel={cancelTask}
@@ -661,7 +687,7 @@ export function UploadPage() {
               onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
               className="btn-secondary w-full py-2.5 text-xs"
             >
-              Show {Math.min(PAGE_SIZE, remainingCount)} More ({remainingCount} hidden for smooth performance)
+              Show {Math.min(PAGE_SIZE, remainingCount)} More ({remainingCount} hidden for smooth 60fps)
             </button>
           )}
         </div>

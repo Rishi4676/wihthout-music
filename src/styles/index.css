@@ -143,3 +143,16 @@ input[type='range'].without-slider::-moz-range-thumb {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/* Skips layout & paint for off-screen rows — keeps 1,000+ item lists silky smooth at 60fps */
+.cv-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 72px;
+}
+
+/* GPU-composited progress bar (never triggers layout reflow) */
+.gpu-progress-fill {
+  transform-origin: left center;
+  will-change: transform;
+  transition: transform 240ms linear;
+}

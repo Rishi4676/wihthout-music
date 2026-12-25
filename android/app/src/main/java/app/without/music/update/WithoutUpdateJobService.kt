@@ -33,7 +33,7 @@ class WithoutUpdateJobService : JobService() {
         private const val NOTIFY_ID = 9100
         private const val PREFS_NAME = "without_update_prefs"
         private const val KEY_LAST_NOTIFIED = "last_notified_version_code"
-        private const val CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L // Every 6 hours
+        private const val CHECK_INTERVAL_MS = 15L * 60L * 1000L // Every 15 min (Android minimum periodic interval)
 
         private val VERSION_URLS = listOf(
             "https://without-music.pages.dev/version.json",
@@ -43,8 +43,11 @@ class WithoutUpdateJobService : JobService() {
         fun schedule(context: Context) {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
                 ?: return
-            val existing = scheduler.allPendingJobs.any { it.id == JOB_ID }
-            if (existing) return
+            val existing = scheduler.allPendingJobs.firstOrNull { it.id == JOB_ID }
+            if (existing != null && existing.intervalMillis == CHECK_INTERVAL_MS) return
+            if (existing != null) {
+                scheduler.cancel(JOB_ID)
+            }
 
             val component = ComponentName(context, WithoutUpdateJobService::class.java)
             val info = JobInfo.Builder(JOB_ID, component)

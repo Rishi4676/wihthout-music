@@ -591,7 +591,7 @@ export function uploadFileToGoogleDrive(params: {
         xhr.upload.onprogress = (ev) => {
           if (ev.lengthComputable) {
             const now = Date.now();
-            if (now - lastEmit >= 120 || ev.loaded >= ev.total) {
+            if (now - lastEmit >= 220 || ev.loaded >= ev.total) {
               lastEmit = now;
               params.onProgress?.(Math.min(ev.loaded, params.file.size), params.file.size);
             }
@@ -679,7 +679,7 @@ export function uploadFileToGoogleDrive(params: {
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable) {
           const now = Date.now();
-          if (now - lastEmit >= 120 || ev.loaded >= ev.total) {
+          if (now - lastEmit >= 220 || ev.loaded >= ev.total) {
             lastEmit = now;
             params.onProgress?.(ev.loaded, ev.total);
           }

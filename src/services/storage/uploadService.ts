@@ -19,9 +19,38 @@ export interface UploadAbortHandle {
   abort: () => void;
 }
 
-const MULTIPART_CONCURRENCY = 5;
 const PART_MAX_RETRIES = 2;
-const PROGRESS_THROTTLE_MS = 140;
+const PROGRESS_THROTTLE_MS = 220;
+
+export interface AdaptiveUploadProfile {
+  label: string;
+  songConcurrency: number;
+  chunkConcurrency: number;
+}
+
+/**
+ * Adapts parallel upload streams dynamically to the device's real network speed
+ * (prevents timeouts on slow 2G/3G while saturating fast 4G/5G/Wi-Fi).
+ */
+export function getAdaptiveUploadProfile(): AdaptiveUploadProfile {
+  const conn =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { connection?: { effectiveType?: string; downlink?: number } }).connection
+      : undefined;
+  const type = conn?.effectiveType;
+  const downlink = typeof conn?.downlink === 'number' ? conn.downlink : 0;
+
+  if (type === 'slow-2g' || type === '2g') {
+    return { label: 'Slow data (1x adaptive)', songConcurrency: 1, chunkConcurrency: 2 };
+  }
+  if (type === '3g' || (downlink > 0 && downlink < 2.5)) {
+    return { label: '3G adaptive (2x)', songConcurrency: 2, chunkConcurrency: 3 };
+  }
+  if (downlink >= 15) {
+    return { label: 'High-speed Wi-Fi (4x turbo)', songConcurrency: 4, chunkConcurrency: 6 };
+  }
+  return { label: '4G/Wi-Fi adaptive (3x)', songConcurrency: 3, chunkConcurrency: 5 };
+}
 
 function putBlobWithProgress(
   url: string,
@@ -279,7 +308,8 @@ export function executeSongUpload(params: {
       };
 
       try {
-        const workerCount = Math.min(MULTIPART_CONCURRENCY, totalParts);
+        const adaptive = getAdaptiveUploadProfile();
+        const workerCount = Math.min(adaptive.chunkConcurrency, totalParts);
         const workers = Array.from({ length: workerCount }, async () => {
           while (true) {
             throwIfCanceled();

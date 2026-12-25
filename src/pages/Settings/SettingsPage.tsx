@@ -26,6 +26,8 @@ import {
   areRemindersEnabled,
   COMEBACK_DELAY_OPTIONS,
   getComebackDelayMinutes,
+  getExactAlarmGranted,
+  openExactAlarmSettings,
   sendTestAfterCloseNotification,
   sendTestMoodNotification,
   setComebackDelayMinutes,
@@ -71,6 +73,11 @@ export function SettingsPage() {
   const moodProfile = useMemo(() => analyzeUserMoodProfile(history, songs), [history, songs]);
   const [testingNotify, setTestingNotify] = useState(false);
   const [testingAfterClose, setTestingAfterClose] = useState(false);
+  const [exactAlarmOk, setExactAlarmOk] = useState(true);
+
+  useEffect(() => {
+    void getExactAlarmGranted().then(setExactAlarmOk);
+  }, []);
   const [sleepOpen, setSleepOpen] = useState(false);
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [dupOpen, setDupOpen] = useState(false);
@@ -341,9 +348,20 @@ export function SettingsPage() {
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-zinc-500">
-                Fires even when WITHOUT is completely closed.
+                {exactAlarmOk
+                  ? 'Fires on time even when WITHOUT is completely closed.'
+                  : 'Allow Exact Alarms so reminders arrive on time when closed.'}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {!exactAlarmOk && (
+                  <button
+                    type="button"
+                    onClick={() => void openExactAlarmSettings().then(setExactAlarmOk)}
+                    className="btn-primary shrink-0 py-1 px-2.5 text-[11px]"
+                  >
+                    Enable Exact Alerts
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleTestAfterClose()}

@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { WithoutLogo } from '@/components/common/WithoutLogo';
 import { useAuth } from '@/contexts/AuthContext';
-import { useUploads } from '@/contexts/UploadContext';
+import { useUploadStatus } from '@/contexts/UploadContext';
 import { formatBytes } from '@/utils/format';
 import { R2_FREE_TIER_TARGET_BYTES } from '@/utils/constants';
 import { cn } from '@/utils/cn';
@@ -40,7 +40,7 @@ const SYSTEM_NAV = [
 
 export function DesktopSidebar() {
   const { profile } = useAuth();
-  const { isUploading } = useUploads();
+  const { isUploading } = useUploadStatus();
   const used = profile?.storageUsed ?? 0;
   const quota = profile?.storageQuota || R2_FREE_TIER_TARGET_BYTES;
   const pct = Math.min(100, quota > 0 ? (used / quota) * 100 : 0);

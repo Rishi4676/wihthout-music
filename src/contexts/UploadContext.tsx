@@ -10,7 +10,11 @@ import React, {
 import { useAuth } from './AuthContext';
 import { useLibrary } from './LibraryContext';
 import { useToast } from './ToastContext';
-import { executeSongUpload, type UploadAbortHandle } from '@/services/storage/uploadService';
+import {
+  executeSongUpload,
+  getAdaptiveUploadProfile,
+  type UploadAbortHandle,
+} from '@/services/storage/uploadService';
 import {
   GDRIVE_PREFIX,
   isDriveConnected,
@@ -26,15 +30,15 @@ import {
   validateArtworkFile,
   validateAudioFile,
 } from '@/utils/audioValidation';
+import { notifyBatchUploadComplete } from '@/services/notifications/musicReminders';
 import { parseFilenameMetadata } from '@/utils/format';
 import type { Song, StorageProviderType, UploadTask } from '@/types';
 
 const PRESET_STORAGE_KEY = 'without_upload_quality_preset_v2';
 const TARGET_STORAGE_KEY = 'without_upload_storage_target_v1';
-const PROGRESS_FLUSH_MS = 250; // 4 fps smooth batched updates — prevents lag with 1000+ songs
+const PROGRESS_FLUSH_MS = 350; // Smooth ~3fps updates with near-zero CPU/GC overhead
 const ENQUEUE_CHUNK_SIZE = 150;
-const EAGER_META_LIMIT = 12; // Only pre-extract duration/artwork eagerly for small batches
-const BATCH_CONCURRENCY = 3;
+const EAGER_META_LIMIT = 12;
 
 function loadStorageTarget(): StorageProviderType {
   try {
@@ -58,6 +62,13 @@ function loadPreset(): OptimizationPreset {
   return 'original';
 }
 
+export interface LiveTaskProgress {
+  progress: number;
+  uploadedBytes: number;
+  totalBytes: number;
+  speedBps: number;
+}
+
 export interface UploadQueueStats {
   total: number;
   queued: number;
@@ -70,13 +81,21 @@ export interface UploadQueueStats {
   totalSpeedBps: number;
 }
 
+interface UploadStatusContextValue {
+  isUploading: boolean;
+  isBatchRunning: boolean;
+  failedTasks: UploadTask[];
+}
+
 interface UploadContextValue {
   tasks: UploadTask[];
+  progressMap: Record<string, LiveTaskProgress>;
   failedTasks: UploadTask[];
   isUploading: boolean;
   isBatchRunning: boolean;
   isQueueing: boolean;
   queueStats: UploadQueueStats;
+  adaptiveLabel: string;
   qualityPreset: OptimizationPreset;
   setQualityPreset: (preset: OptimizationPreset) => void;
   storageTarget: StorageProviderType;
@@ -97,6 +116,8 @@ interface UploadContextValue {
   clearAll: () => void;
 }
 
+// Separate lightweight status context so DesktopSidebar & global shell NEVER re-render on progress ticks
+const UploadStatusContext = createContext<UploadStatusContextValue | null>(null);
 const UploadContext = createContext<UploadContextValue | null>(null);
 
 export function UploadProvider({ children }: { children: React.ReactNode }) {
@@ -104,8 +125,12 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const { songs } = useLibrary();
   const toast = useToast();
   const [tasks, setTasks] = useState<UploadTask[]>([]);
+  // Separate O(1) progress map holding ONLY the 1–4 actively uploading tasks!
+  // Never clones the 1,000-item `tasks` array during upload progress!
+  const [progressMap, setProgressMap] = useState<Record<string, LiveTaskProgress>>({});
   const [isQueueing, setIsQueueing] = useState(false);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
+  const [adaptiveLabel, setAdaptiveLabel] = useState(() => getAdaptiveUploadProfile().label);
   const [qualityPreset, setQualityPresetState] = useState<OptimizationPreset>(loadPreset);
   const [storageTarget, setStorageTargetState] = useState<StorageProviderType>(loadStorageTarget);
 
@@ -115,58 +140,90 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const tasksRef = useRef<UploadTask[]>([]);
   tasksRef.current = tasks;
 
-  // Batched patch queue so progress ticks from 3 concurrent uploads never clone 1000-item arrays 21x/sec
-  const pendingPatchesRef = useRef<Map<string, Partial<UploadTask>>>(new Map());
-  const flushTimerRef = useRef<number | null>(null);
+  const pendingProgressRef = useRef<Map<string, LiveTaskProgress>>(new Map());
+  const removeProgressIdsRef = useRef<Set<string>>(new Set());
+  const progressFlushTimerRef = useRef<number | null>(null);
   const pauseRequestedRef = useRef(false);
   const batchModeRef = useRef(false);
 
-  const flushPatches = useCallback(() => {
-    if (flushTimerRef.current !== null) {
-      window.clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = null;
+  // Track real network speed changes adaptively
+  useEffect(() => {
+    const conn = (navigator as Navigator & {
+      connection?: {
+        addEventListener?: (ev: string, fn: () => void) => void;
+        removeEventListener?: (ev: string, fn: () => void) => void;
+      };
+    }).connection;
+    const onChange = () => setAdaptiveLabel(getAdaptiveUploadProfile().label);
+    conn?.addEventListener?.('change', onChange);
+    return () => conn?.removeEventListener?.('change', onChange);
+  }, []);
+
+  const flushProgress = useCallback(() => {
+    if (progressFlushTimerRef.current !== null) {
+      window.clearTimeout(progressFlushTimerRef.current);
+      progressFlushTimerRef.current = null;
     }
-    const pending = pendingPatchesRef.current;
-    if (pending.size === 0) return;
+    const updates = pendingProgressRef.current;
+    const removals = removeProgressIdsRef.current;
+    if (updates.size === 0 && removals.size === 0) return;
 
-    const batch = new Map(pending);
-    pending.clear();
+    const batchUpdates = new Map(updates);
+    const batchRemovals = new Set(removals);
+    updates.clear();
+    removals.clear();
 
-    setTasks((prev) => {
-      let changed = false;
-      const next = prev.map((task) => {
-        const patch = batch.get(task.id);
-        if (!patch) return task;
-        changed = true;
-        return { ...task, ...patch };
-      });
-      return changed ? next : prev;
+    setProgressMap((prev) => {
+      const next = { ...prev };
+      for (const id of batchRemovals) {
+        delete next[id];
+      }
+      for (const [id, data] of batchUpdates) {
+        next[id] = data;
+      }
+      return next;
     });
   }, []);
 
   useEffect(() => {
     return () => {
-      if (flushTimerRef.current !== null) {
-        window.clearTimeout(flushTimerRef.current);
+      if (progressFlushTimerRef.current !== null) {
+        window.clearTimeout(progressFlushTimerRef.current);
       }
     };
   }, []);
 
-  const patchTask = useCallback(
-    (id: string, patch: Partial<UploadTask>, immediate = false) => {
-      const existing = pendingPatchesRef.current.get(id);
-      pendingPatchesRef.current.set(id, existing ? { ...existing, ...patch } : patch);
-
-      if (immediate) {
-        flushPatches();
-        return;
-      }
-      if (flushTimerRef.current === null) {
-        flushTimerRef.current = window.setTimeout(flushPatches, PROGRESS_FLUSH_MS);
+  const setLiveProgress = useCallback(
+    (id: string, data: LiveTaskProgress) => {
+      removeProgressIdsRef.current.delete(id);
+      pendingProgressRef.current.set(id, data);
+      if (progressFlushTimerRef.current === null) {
+        progressFlushTimerRef.current = window.setTimeout(flushProgress, PROGRESS_FLUSH_MS);
       }
     },
-    [flushPatches]
+    [flushProgress]
   );
+
+  const clearLiveProgress = useCallback(
+    (id: string) => {
+      pendingProgressRef.current.delete(id);
+      removeProgressIdsRef.current.add(id);
+      if (progressFlushTimerRef.current === null) {
+        progressFlushTimerRef.current = window.setTimeout(flushProgress, PROGRESS_FLUSH_MS);
+      }
+    },
+    [flushProgress]
+  );
+
+  const patchTaskMeta = useCallback((id: string, patch: Partial<UploadTask>) => {
+    setTasks((prev) => {
+      const idx = prev.findIndex((t) => t.id === id);
+      if (idx === -1) return prev;
+      const next = prev.slice();
+      next[idx] = { ...prev[idx], ...patch };
+      return next;
+    });
+  }, []);
 
   const setQualityPreset = useCallback((preset: OptimizationPreset) => {
     setQualityPresetState(preset);
@@ -194,7 +251,6 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       const isLargeBatch = files.length > EAGER_META_LIMIT;
       if (isLargeBatch) setIsQueueing(true);
 
-      // Build O(1) duplicate lookup index ONCE (instead of scanning entire library per file!)
       const dupIndex = buildDuplicateIndex(songs);
       const usedBytes = storageTarget === 'b2' ? (profile?.storageUsed ?? 0) : 0;
       const now = Date.now();
@@ -238,7 +294,6 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
           allAdded.push(...chunkTasks);
 
-          // Yield control between chunks so 1,000+ files never freeze the screen or touch events
           if (files.length > ENQUEUE_CHUNK_SIZE && offset + ENQUEUE_CHUNK_SIZE < files.length) {
             await new Promise<void>((r) => window.setTimeout(r, 0));
           }
@@ -246,33 +301,30 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
         setTasks((prev) => [...allAdded, ...prev]);
 
-        // Only eagerly read duration/artwork for small selections (<= 12 files).
-        // For large batches (e.g. 1,000 songs), extraction runs just-in-time per active worker
-        // so selecting 1,000 files uses near-zero RAM and feels instant!
         if (!isLargeBatch) {
           for (const task of allAdded) {
             if (task.status === 'queued') {
               void readAudioDuration(task.file).then((duration) => {
                 durationCheckedRef.current.add(task.id);
-                if (duration > 0) patchTask(task.id, { duration });
+                if (duration > 0) patchTaskMeta(task.id, { duration });
               });
               void extractEmbeddedArtwork(task.file).then((artwork) => {
                 artworkCheckedRef.current.add(task.id);
-                if (artwork) patchTask(task.id, { artworkFile: artwork });
+                if (artwork) patchTaskMeta(task.id, { artworkFile: artwork });
               });
             }
           }
         } else {
           toast.info(
             `Queued ${files.length} tracks smoothly`,
-            'Metadata & cover art load automatically as each song uploads (zero lag).'
+            'Adaptive uploader enabled — zero lag even for 1,000+ songs.'
           );
         }
       } finally {
         if (isLargeBatch) setIsQueueing(false);
       }
     },
-    [songs, patchTask, profile?.storageUsed, storageTarget, toast]
+    [songs, patchTaskMeta, profile?.storageUsed, storageTarget, toast]
   );
 
   const updateTask = useCallback(
@@ -288,13 +340,13 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         }
         void compressArtworkToJpeg(patch.artworkFile, 512, 0.84).then((compressed) => {
           artworkCheckedRef.current.add(id);
-          patchTask(id, { artworkFile: compressed }, true);
+          patchTaskMeta(id, { artworkFile: compressed });
         });
         return;
       }
-      patchTask(id, patch, true);
+      patchTaskMeta(id, patch);
     },
-    [patchTask, toast]
+    [patchTaskMeta, toast]
   );
 
   const startUpload = useCallback(
@@ -316,69 +368,62 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       let durationSec = task.duration || 0;
       let optimizationNote: string | null = null;
 
-      patchTask(
-        id,
-        {
-          status: 'authorizing',
-          progress: 0,
-          uploadedBytes: 0,
-          totalBytes: fileToUpload.size,
-          speedBps: undefined,
-          storageProvider: storageTarget,
-          error: null,
-        },
-        true
-      );
+      patchTaskMeta(id, {
+        status: 'authorizing',
+        progress: 0,
+        uploadedBytes: 0,
+        totalBytes: fileToUpload.size,
+        speedBps: undefined,
+        storageProvider: storageTarget,
+        error: null,
+      });
+      setLiveProgress(id, { progress: 0, uploadedBytes: 0, totalBytes: fileToUpload.size, speedBps: 0 });
 
-      // Just-in-time extraction (at most 3 files touch disk/decoder at once!)
+      // Just-in-time metadata & artwork extraction (max 1–4 files at once!)
       const needsArt = !artworkToUpload && !artworkCheckedRef.current.has(id);
       const needsDur = durationSec <= 0 && !durationCheckedRef.current.has(id);
       if (needsArt || needsDur) {
         const [artRes, durRes] = await Promise.all([
-          needsArt
-            ? extractEmbeddedArtwork(task.file).catch(() => null)
-            : Promise.resolve(artworkToUpload),
-          needsDur
-            ? readAudioDuration(task.file).catch(() => 0)
-            : Promise.resolve(durationSec),
+          needsArt ? extractEmbeddedArtwork(task.file).catch(() => null) : Promise.resolve(artworkToUpload),
+          needsDur ? readAudioDuration(task.file).catch(() => 0) : Promise.resolve(durationSec),
         ]);
         if (needsArt) {
           artworkCheckedRef.current.add(id);
-          if (artRes) {
-            artworkToUpload = artRes;
-            patchTask(id, { artworkFile: artRes });
-          }
+          if (artRes) artworkToUpload = artRes;
         }
         if (needsDur) {
           durationCheckedRef.current.add(id);
-          if (durRes > 0) {
-            durationSec = durRes;
-            patchTask(id, { duration: durRes });
-          }
+          if (durRes > 0) durationSec = durRes;
         }
       }
 
       if (qualityPreset !== 'original') {
-        patchTask(id, { status: 'optimizing', progress: 0, error: null, optimizationNote: null }, true);
+        patchTaskMeta(id, { status: 'optimizing', error: null, optimizationNote: null });
         try {
           const opt = await optimizeAudioFile(task.file, qualityPreset, (pct) => {
-            patchTask(id, { progress: pct });
+            setLiveProgress(id, {
+              progress: pct,
+              uploadedBytes: 0,
+              totalBytes: fileToUpload.size,
+              speedBps: 0,
+            });
           });
           fileToUpload = opt.file;
           optimizationNote = opt.note || null;
           if (opt.optimized) {
-            patchTask(id, { totalBytes: opt.finalBytes, optimizationNote });
+            patchTaskMeta(id, { totalBytes: opt.finalBytes, optimizationNote });
           }
         } catch (err) {
           console.warn('Audio optimization skipped, uploading original file:', err);
           optimizationNote = 'Optimizer unavailable — uploading original file.';
-          patchTask(id, { optimizationNote });
+          patchTaskMeta(id, { optimizationNote });
         }
       }
 
       if (storageTarget === 'gdrive') {
         if (!user) {
-          patchTask(id, { status: 'error', error: 'Please sign in before uploading.' }, true);
+          clearLiveProgress(id);
+          patchTaskMeta(id, { status: 'error', error: 'Please sign in before uploading.' });
           return false;
         }
         let sampleTime = Date.now();
@@ -400,20 +445,11 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               sampleBytes = loaded;
             }
             const pct = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0;
-            patchTask(id, {
-              status: 'uploading',
-              uploadedBytes: loaded,
-              totalBytes: total,
-              progress: pct,
-              speedBps: smoothedSpeed,
-            });
+            setLiveProgress(id, { progress: pct, uploadedBytes: loaded, totalBytes: total, speedBps: smoothedSpeed });
           },
         });
         const artHandle = artworkToUpload
-          ? uploadFileToGoogleDrive({
-              file: artworkToUpload,
-              displayName: `cover_${Date.now()}.jpg`,
-            })
+          ? uploadFileToGoogleDrive({ file: artworkToUpload, displayName: `cover_${Date.now()}.jpg` })
           : null;
         abortHandles.current.set(id, {
           abort: () => {
@@ -423,13 +459,13 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         });
 
         try {
-          patchTask(id, { status: 'uploading' }, true);
+          patchTaskMeta(id, { status: 'uploading' });
           const [uploaded, artResult] = await Promise.all([
             drivePromise,
             artHandle ? artHandle.promise.catch(() => null) : Promise.resolve(null),
           ]);
           const artworkObjectKey = artResult ? `${GDRIVE_PREFIX}${artResult.fileId}` : null;
-          patchTask(id, { status: 'verifying', speedBps: undefined }, true);
+          patchTaskMeta(id, { status: 'verifying' });
           const songId = `gd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           const now = Date.now();
           const songDoc: Song = {
@@ -450,20 +486,17 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           };
           await createGdriveSong(user.uid, songDoc);
           abortHandles.current.delete(id);
-          patchTask(
-            id,
-            {
-              status: 'completed',
-              progress: 100,
-              uploadedBytes: uploaded.fileSize,
-              totalBytes: uploaded.fileSize,
-              speedBps: undefined,
-              songId,
-              optimizationNote,
-              error: null,
-            },
-            true
-          );
+          clearLiveProgress(id);
+          patchTaskMeta(id, {
+            status: 'completed',
+            progress: 100,
+            uploadedBytes: uploaded.fileSize,
+            totalBytes: uploaded.fileSize,
+            speedBps: undefined,
+            songId,
+            optimizationNote,
+            error: null,
+          });
           if (!silent) {
             toast.success(
               'Saved to your Google Drive',
@@ -474,11 +507,12 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         } catch (err) {
           artHandle?.abort();
           abortHandles.current.delete(id);
+          clearLiveProgress(id);
           if (err instanceof Error && err.name === 'AbortError') {
-            patchTask(id, { status: 'canceled', speedBps: undefined, error: 'Upload canceled by user.' }, true);
+            patchTaskMeta(id, { status: 'canceled', speedBps: undefined, error: 'Upload canceled by user.' });
           } else {
             const message = err instanceof Error ? err.message : 'Google Drive upload failed.';
-            patchTask(id, { status: 'error', speedBps: undefined, error: message }, true);
+            patchTaskMeta(id, { status: 'error', speedBps: undefined, error: message });
             if (!silent) toast.error(`Upload failed: ${task.title}`, message);
           }
           return false;
@@ -495,10 +529,10 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         duration: durationSec,
         getIdToken,
         callbacks: {
-          onStatus: (status) => patchTask(id, { status }, true),
+          onStatus: (status) => patchTaskMeta(id, { status }),
           onProgress: (loaded, total, speedBps) => {
             const pct = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0;
-            patchTask(id, { uploadedBytes: loaded, totalBytes: total, progress: pct, speedBps });
+            setLiveProgress(id, { progress: pct, uploadedBytes: loaded, totalBytes: total, speedBps: speedBps || 0 });
           },
         },
       });
@@ -508,20 +542,17 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       try {
         const result = await promise;
         abortHandles.current.delete(id);
-        patchTask(
-          id,
-          {
-            status: 'completed',
-            progress: 100,
-            uploadedBytes: result.fileSize,
-            totalBytes: result.fileSize,
-            speedBps: undefined,
-            songId: result.songId,
-            optimizationNote,
-            error: null,
-          },
-          true
-        );
+        clearLiveProgress(id);
+        patchTaskMeta(id, {
+          status: 'completed',
+          progress: 100,
+          uploadedBytes: result.fileSize,
+          totalBytes: result.fileSize,
+          speedBps: undefined,
+          songId: result.songId,
+          optimizationNote,
+          error: null,
+        });
         if (!silent) {
           toast.success(
             'Upload complete',
@@ -533,17 +564,18 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         return true;
       } catch (err) {
         abortHandles.current.delete(id);
+        clearLiveProgress(id);
         if (err instanceof Error && err.name === 'AbortError') {
-          patchTask(id, { status: 'canceled', speedBps: undefined, error: 'Upload canceled by user.' }, true);
+          patchTaskMeta(id, { status: 'canceled', speedBps: undefined, error: 'Upload canceled by user.' });
         } else {
           const message = err instanceof Error ? err.message : 'Upload failed.';
-          patchTask(id, { status: 'error', speedBps: undefined, error: message }, true);
+          patchTaskMeta(id, { status: 'error', speedBps: undefined, error: message });
           if (!silent) toast.error(`Upload failed: ${task.title}`, message);
         }
         return false;
       }
     },
-    [getIdToken, patchTask, qualityPreset, storageTarget, toast, user]
+    [clearLiveProgress, getIdToken, patchTaskMeta, qualityPreset, setLiveProgress, storageTarget, toast, user]
   );
 
   const runBatchIds = useCallback(
@@ -554,6 +586,9 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       batchModeRef.current = isLarge;
       setIsBatchRunning(true);
 
+      const adaptive = getAdaptiveUploadProfile();
+      setAdaptiveLabel(adaptive.label);
+
       let nextIdx = 0;
       let okCount = 0;
       let failCount = 0;
@@ -561,12 +596,12 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       if (isLarge) {
         toast.info(
           `Uploading ${ids.length} songs`,
-          `Running ${BATCH_CONCURRENCY} uploads in parallel with smooth throttled updates.`
+          `Mode: ${adaptive.label} — zero-lag isolated progress updates.`
         );
       }
 
       try {
-        const workerCount = Math.min(BATCH_CONCURRENCY, ids.length);
+        const workerCount = Math.min(adaptive.songConcurrency, ids.length);
         const workers = Array.from({ length: workerCount }, async () => {
           while (!pauseRequestedRef.current) {
             const current = nextIdx;
@@ -581,26 +616,25 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
         if (isLarge) {
           if (pauseRequestedRef.current) {
-            toast.info('Upload queue paused', `${okCount} uploaded. Tap Resume Queue anytime.`);
+            toast.info('Upload queue paused', `${okCount} uploaded. Tap Upload All to resume.`);
           } else if (failCount === 0) {
-            toast.success(
-              `All ${okCount} songs uploaded!`,
-              'Your entire batch is now ready to stream.'
-            );
+            toast.success(`All ${okCount} songs uploaded!`, 'Your entire batch is ready to stream.');
+            void notifyBatchUploadComplete(okCount, 0);
           } else {
             toast.warning(
               `Batch finished: ${okCount} uploaded, ${failCount} failed`,
               'Open the Failed tab to retry any skipped tracks.'
             );
+            void notifyBatchUploadComplete(okCount, failCount);
           }
         }
       } finally {
         batchModeRef.current = false;
         setIsBatchRunning(false);
-        flushPatches();
+        flushProgress();
       }
     },
-    [flushPatches, startUpload, toast]
+    [flushProgress, startUpload, toast]
   );
 
   const startAllQueued = useCallback(async () => {
@@ -623,10 +657,11 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         handle.abort();
         abortHandles.current.delete(id);
       } else {
-        patchTask(id, { status: 'canceled', speedBps: undefined, error: 'Upload canceled.' }, true);
+        clearLiveProgress(id);
+        patchTaskMeta(id, { status: 'canceled', speedBps: undefined, error: 'Upload canceled.' });
       }
     },
-    [patchTask]
+    [clearLiveProgress, patchTaskMeta]
   );
 
   const retryTask = useCallback(
@@ -638,12 +673,12 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         storageTarget === 'b2' ? (profile?.storageUsed ?? 0) : 0
       );
       if (!validation.valid) {
-        patchTask(id, { status: 'error', error: validation.error || 'Unsupported file' }, true);
+        patchTaskMeta(id, { status: 'error', error: validation.error || 'Unsupported file' });
         return;
       }
       await startUpload(id);
     },
-    [patchTask, profile?.storageUsed, startUpload, storageTarget]
+    [patchTaskMeta, profile?.storageUsed, startUpload, storageTarget]
   );
 
   const retryAllFailed = useCallback(async () => {
@@ -651,7 +686,6 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       .filter((t) => t.status === 'error' || t.status === 'canceled')
       .map((t) => t.id);
     if (retryIds.length === 0) return;
-    // Reset statuses to queued cleanly before batch start
     setTasks((prev) =>
       prev.map((t) =>
         t.status === 'error' || t.status === 'canceled'
@@ -662,24 +696,27 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     await runBatchIds(retryIds);
   }, [runBatchIds]);
 
-  const removeTask = useCallback((id: string) => {
-    const handle = abortHandles.current.get(id);
-    if (handle) {
-      handle.abort();
-      abortHandles.current.delete(id);
-    }
-    pendingPatchesRef.current.delete(id);
-    artworkCheckedRef.current.delete(id);
-    durationCheckedRef.current.delete(id);
-    setTasks((prev) => prev.filter((t) => t.id !== id));
-  }, []);
+  const removeTask = useCallback(
+    (id: string) => {
+      const handle = abortHandles.current.get(id);
+      if (handle) {
+        handle.abort();
+        abortHandles.current.delete(id);
+      }
+      clearLiveProgress(id);
+      artworkCheckedRef.current.delete(id);
+      durationCheckedRef.current.delete(id);
+      setTasks((prev) => prev.filter((t) => t.id !== id));
+    },
+    [clearLiveProgress]
+  );
 
   const clearCompleted = useCallback(() => {
     setTasks((prev) => {
       const keep: UploadTask[] = [];
       for (const t of prev) {
         if (t.status === 'completed' || t.status === 'canceled') {
-          pendingPatchesRef.current.delete(t.id);
+          clearLiveProgress(t.id);
           artworkCheckedRef.current.delete(t.id);
           durationCheckedRef.current.delete(t.id);
         } else {
@@ -688,92 +725,141 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       }
       return keep;
     });
-  }, []);
+  }, [clearLiveProgress]);
 
   const clearAll = useCallback(() => {
     pauseAll();
-    pendingPatchesRef.current.clear();
+    pendingProgressRef.current.clear();
+    removeProgressIdsRef.current.clear();
     artworkCheckedRef.current.clear();
     durationCheckedRef.current.clear();
+    setProgressMap({});
     setTasks([]);
   }, [pauseAll]);
 
-  // Single-pass stats computation (O(N) once per flush, zero redundant .filter() loops!)
-  const queueStats = useMemo<UploadQueueStats>(() => {
+  // Base stats depend ONLY on `tasks` (never recomputed on progress ticks!)
+  const baseStats = useMemo(() => {
     let queued = 0;
     let active = 0;
     let completed = 0;
     let failed = 0;
     let canceled = 0;
     let totalBytes = 0;
-    let uploadedBytes = 0;
-    let totalSpeedBps = 0;
+    let completedBytes = 0;
 
     for (const t of tasks) {
       totalBytes += t.totalBytes || 0;
       if (t.status === 'completed') {
         completed += 1;
-        uploadedBytes += t.totalBytes || 0;
-      } else if (t.status === 'queued') {
-        queued += 1;
-      } else if (t.status === 'error') {
-        failed += 1;
-      } else if (t.status === 'canceled') {
-        canceled += 1;
-      } else {
-        active += 1;
-        uploadedBytes += t.uploadedBytes || 0;
-        totalSpeedBps += t.speedBps || 0;
-      }
+        completedBytes += t.totalBytes || 0;
+      } else if (t.status === 'queued') queued += 1;
+      else if (t.status === 'error') failed += 1;
+      else if (t.status === 'canceled') canceled += 1;
+      else active += 1;
     }
-
-    return {
-      total: tasks.length,
-      queued,
-      active,
-      completed,
-      failed,
-      canceled,
-      totalBytes,
-      uploadedBytes,
-      totalSpeedBps,
-    };
+    return { total: tasks.length, queued, active, completed, failed, canceled, totalBytes, completedBytes };
   }, [tasks]);
 
+  // Adding active progress sums only the 1–4 items in `progressMap` (O(1)!)
+  const queueStats = useMemo<UploadQueueStats>(() => {
+    let activeUploaded = 0;
+    let totalSpeedBps = 0;
+    for (const p of Object.values(progressMap)) {
+      activeUploaded += p.uploadedBytes || 0;
+      totalSpeedBps += p.speedBps || 0;
+    }
+    return {
+      total: baseStats.total,
+      queued: baseStats.queued,
+      active: baseStats.active,
+      completed: baseStats.completed,
+      failed: baseStats.failed,
+      canceled: baseStats.canceled,
+      totalBytes: baseStats.totalBytes,
+      uploadedBytes: Math.min(baseStats.totalBytes, baseStats.completedBytes + activeUploaded),
+      totalSpeedBps,
+    };
+  }, [baseStats, progressMap]);
+
   const failedTasks = useMemo(() => tasks.filter((t) => t.status === 'error'), [tasks]);
-  const isUploading = queueStats.active > 0;
+  const isUploading = baseStats.active > 0;
+
+  const statusValue = useMemo<UploadStatusContextValue>(
+    () => ({ isUploading, isBatchRunning, failedTasks }),
+    [isUploading, isBatchRunning, failedTasks]
+  );
+
+  const stableStartUpload = useCallback(async (id: string) => {
+    await startUpload(id);
+  }, [startUpload]);
+
+  const mainValue = useMemo<UploadContextValue>(
+    () => ({
+      tasks,
+      progressMap,
+      failedTasks,
+      isUploading,
+      isBatchRunning,
+      isQueueing,
+      queueStats,
+      adaptiveLabel,
+      qualityPreset,
+      setQualityPreset,
+      storageTarget,
+      setStorageTarget,
+      enqueueFiles,
+      updateTask,
+      startUpload: stableStartUpload,
+      startAllQueued,
+      pauseAll,
+      cancelTask,
+      retryTask,
+      retryAllFailed,
+      removeTask,
+      clearCompleted,
+      clearAll,
+    }),
+    [
+      tasks,
+      progressMap,
+      failedTasks,
+      isUploading,
+      isBatchRunning,
+      isQueueing,
+      queueStats,
+      adaptiveLabel,
+      qualityPreset,
+      setQualityPreset,
+      storageTarget,
+      setStorageTarget,
+      enqueueFiles,
+      updateTask,
+      stableStartUpload,
+      startAllQueued,
+      pauseAll,
+      cancelTask,
+      retryTask,
+      retryAllFailed,
+      removeTask,
+      clearCompleted,
+      clearAll,
+    ]
+  );
 
   return (
-    <UploadContext.Provider
-      value={{
-        tasks,
-        failedTasks,
-        isUploading,
-        isBatchRunning,
-        isQueueing,
-        queueStats,
-        qualityPreset,
-        setQualityPreset,
-        storageTarget,
-        setStorageTarget,
-        enqueueFiles,
-        updateTask,
-        startUpload: async (id) => {
-          await startUpload(id);
-        },
-        startAllQueued,
-        pauseAll,
-        cancelTask,
-        retryTask,
-        retryAllFailed,
-        removeTask,
-        clearCompleted,
-        clearAll,
-      }}
-    >
-      {children}
-    </UploadContext.Provider>
+    <UploadStatusContext.Provider value={statusValue}>
+      <UploadContext.Provider value={mainValue}>{children}</UploadContext.Provider>
+    </UploadStatusContext.Provider>
   );
+}
+
+/**
+ * Lightweight hook for components that only care about uploading/error status (never re-renders on progress ticks!).
+ */
+export function useUploadStatus(): UploadStatusContextValue {
+  const ctx = useContext(UploadStatusContext);
+  if (!ctx) throw new Error('useUploadStatus must be used inside <UploadProvider>.');
+  return ctx;
 }
 
 export function useUploads(): UploadContextValue {
