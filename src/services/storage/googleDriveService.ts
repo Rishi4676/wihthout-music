@@ -13,6 +13,7 @@ export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 export const DRIVE_SCOPES = [DRIVE_FILE_SCOPE, DRIVE_READONLY_SCOPE];
 export const DRIVE_SCOPE = DRIVE_SCOPES.join(' ');
+export const DRIVE_SCOPE_VERSION = 2; // Bumped when adding drive.readonly for direct Drive files
 export const GDRIVE_PREFIX = 'gdrive:';
 const DRIVE_FOLDER_NAME = 'WITHOUT Music';
 const TOKEN_STORAGE_KEY = 'without_gdrive_token_v3';
@@ -35,6 +36,7 @@ export interface StoredDriveProfile {
   email: string | null;
   folderId: string | null;
   connectedAt: number;
+  scopeVersion?: number;
 }
 
 export interface DriveQuotaInfo {
@@ -120,6 +122,7 @@ function saveDriveProfile(uid: string | null, patch: Partial<StoredDriveProfile>
       email: patch.email !== undefined ? patch.email : existing?.email ?? null,
       folderId: patch.folderId !== undefined ? patch.folderId : existing?.folderId ?? null,
       connectedAt: patch.connectedAt ?? existing?.connectedAt ?? Date.now(),
+      scopeVersion: patch.scopeVersion ?? existing?.scopeVersion,
     };
     localStorage.setItem(`${PROFILE_STORAGE_PREFIX}${uid}`, JSON.stringify(next));
     if (next.folderId) cachedFolderId = next.folderId;
@@ -175,6 +178,7 @@ function saveToken(accessToken: string, expiresInSec = 3500, email?: string | nu
       connected: true,
       email: entry.email,
       connectedAt: getStoredDriveProfile(uid)?.connectedAt ?? Date.now(),
+      scopeVersion: DRIVE_SCOPE_VERSION,
     });
   } else {
     emitDriveStateChange();
@@ -387,8 +391,9 @@ export async function tryGetDriveTokenSilently(forceRefresh = false): Promise<st
     const uid = resolveActiveUid();
     const profile = getStoredDriveProfile(uid);
 
-    // NEVER silently auto-connect before the user has explicitly picked & linked a Drive account!
-    if (!profile?.connected) {
+    // NEVER silently auto-connect before the user has explicitly picked & linked a Drive account
+    // or if the cached consent is from an older scope version (missing drive.readonly)!
+    if (!profile?.connected || profile.scopeVersion !== DRIVE_SCOPE_VERSION) {
       return null;
     }
 
@@ -431,7 +436,9 @@ export async function connectGoogleDrive(options?: {
   const uid = resolveActiveUid();
   const profile = getStoredDriveProfile(uid);
   const isFirstTimeConnect = !profile?.connected;
-  const shouldShowAccountPicker = Boolean(options?.forceAccountPicker) || isFirstTimeConnect;
+  const needsScopeUpgrade = Boolean(profile?.connected) && profile?.scopeVersion !== DRIVE_SCOPE_VERSION;
+  const shouldShowAccountPicker =
+    Boolean(options?.forceAccountPicker) || isFirstTimeConnect || needsScopeUpgrade;
 
   // Already-connected users: try silent refresh FIRST so they never have to log in again!
   // First-time users (or Switch Account): ALWAYS let the user authenticate & choose which Drive account to connect.
@@ -505,16 +512,18 @@ export async function connectGoogleDrive(options?: {
 
 export async function ensureDriveToken(options?: {
   allowInteractive?: boolean;
+  forceRefresh?: boolean;
 }): Promise<string> {
   const allowInteractive = options?.allowInteractive ?? true;
-  const silent = await tryGetDriveTokenSilently(false);
+  const forceRefresh = options?.forceRefresh ?? false;
+  const silent = await tryGetDriveTokenSilently(forceRefresh);
   if (silent) return silent;
   if (!allowInteractive) {
     throw new DriveAuthNeededError(
-      'Google Drive session expired. Open Cloud Storage and tap Reconnect once.'
+      'Google Drive permission update required. Open Cloud Storage and tap Switch/Reconnect once.'
     );
   }
-  const connected = await connectGoogleDrive({ forceAccountPicker: false });
+  const connected = await connectGoogleDrive({ forceAccountPicker: forceRefresh });
   return connected.accessToken;
 }
 

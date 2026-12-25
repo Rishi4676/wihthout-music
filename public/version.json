@@ -1,14 +1,14 @@
 {
-  "versionCode": 20,
-  "versionName": "1.15.1",
-  "title": "Stream All 1,079 Google Drive Songs!",
+  "versionCode": 21,
+  "versionName": "1.15.2",
+  "title": "Fixed Source Error for All 1,079 Drive Songs!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": false,
   "features": [
-    "All 1,079 songs from your Google Drive WITHOUT Music folder are now synced to your library",
-    "Added drive.readonly permission so songs uploaded directly to Google Drive stream smoothly",
-    "Includes Sync Songs button, upload retry/backoff, silent cover art refresh, and smooth 60fps pagination"
+    "Automatically upgrades old Google Drive permission to include drive.readonly (fixes Source error / 404)",
+    "Force-refreshes Drive access token on playback error instead of reusing an old token",
+    "Shows exact HTTP status code in playback errors if Google Drive access needs re-approval"
   ],
-  "notes": "After updating, open Cloud Storage and reconnect Google Drive once to grant streaming access to all 1,079 songs."
+  "notes": "Install this update and tap Play — approve Google Drive once and all 1,079 songs stream smoothly!"
 }

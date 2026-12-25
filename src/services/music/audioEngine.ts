@@ -128,7 +128,14 @@ export class CloudAudioEngine {
         else if (action === 'pause') this.callbacks.onPlayStateChange(false);
       });
       const h4 = await WithoutAudio.addListener('playbackError', ({ message, code }) => {
-        const mayBeExpired = code === 2004 || code === 403 || message.toLowerCase().includes('403') || message.toLowerCase().includes('source');
+        const mayBeExpired =
+          code === 2004 ||
+          code === 401 ||
+          code === 403 ||
+          code === 404 ||
+          message.toLowerCase().includes('403') ||
+          message.toLowerCase().includes('404') ||
+          message.toLowerCase().includes('source');
         this.callbacks.onError(message || 'Native playback error.', mayBeExpired);
       });
       this.nativeListeners.push(h1, h2, h3, h4);

@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.getcapacitor.JSObject
@@ -76,10 +77,21 @@ class WithoutAudioPlugin : Plugin() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                notifyPlaybackError(
-                    error.message ?: "Stream playback interrupted.",
-                    error.errorCode
-                )
+                val httpCause = error.cause as? HttpDataSource.InvalidResponseCodeException
+                val statusCode = httpCause?.responseCode
+                val detail = if (statusCode != null) {
+                    if (statusCode == 401 || statusCode == 403 || statusCode == 404) {
+                        "Google Drive access needed (HTTP $statusCode). Reconnect Google Drive in Cloud Storage."
+                    } else {
+                        "Stream error (HTTP $statusCode)."
+                    }
+                } else {
+                    error.message ?: "Stream playback interrupted."
+                }
+                if (statusCode == 401 || statusCode == 403 || statusCode == 404) {
+                    WithoutPlaybackService.driveAuthToken = null
+                }
+                notifyPlaybackError(detail, statusCode ?: error.errorCode)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {

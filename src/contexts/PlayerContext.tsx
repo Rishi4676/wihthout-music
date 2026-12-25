@@ -155,8 +155,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setIsRefreshingUrl(true);
       try {
         if (song.storageProvider === 'gdrive' || isGdriveKey(song.r2ObjectKey)) {
+          const forceReauth = refreshAttemptsRef.current >= 1;
           if (engineRef.current.platform === 'android-media3') {
-            const token = await ensureDriveToken();
+            const token = await ensureDriveToken({
+              allowInteractive: true,
+              forceRefresh: forceReauth,
+            });
             await engineRef.current.loadAndPlay({
               song,
               streamUrl: getDriveMediaUrl(song.r2ObjectKey),
