@@ -32,8 +32,14 @@ jobs:
           echo "Using Android SDK at: $SDK_ROOT"
           SDKMGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           if [ -x "$SDKMGR" ]; then
+            set +o pipefail
             yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
-            "$SDKMGR" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+            set -o pipefail
+            if [ ! -d "$SDK_ROOT/platforms/android-35" ] || [ ! -d "$SDK_ROOT/build-tools/35.0.0" ]; then
+              "$SDKMGR" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+            else
+              echo "Android SDK 35 and build-tools 35.0.0 are already installed"
+            fi
           else
             echo "sdkmanager not found, relying on preinstalled SDK packages"
           fi

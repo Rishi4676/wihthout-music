@@ -106,6 +106,13 @@ class WithoutAudioPlugin : Plugin() {
         notifyListeners("playbackError", obj)
     }
 
+    private fun PluginCall.getLongCompat(key: String, default: Long = 0L): Long {
+        return getLong(key)
+            ?: getInt(key)?.toLong()
+            ?: getDouble(key)?.toLong()
+            ?: default
+    }
+
     private fun buildMediaItem(
         songId: String,
         title: String,
@@ -138,7 +145,7 @@ class WithoutAudioPlugin : Plugin() {
         val artist = call.getString("artist") ?: "Unknown Artist"
         val album = call.getString("album") ?: "Single"
         val artworkUrl = call.getString("artworkUrl")
-        val startMs = call.getLong("startPositionMs") ?: 0L
+        val startMs = call.getLongCompat("startPositionMs", 0L)
         val vol = call.getFloat("volume") ?: lastKnownVolume
         lastKnownVolume = vol.coerceIn(0f, 1f)
         currentSongId = songId
@@ -162,7 +169,7 @@ class WithoutAudioPlugin : Plugin() {
     fun updateStreamUrl(call: PluginCall) {
         val songId = call.getString("songId") ?: return call.reject("Missing songId")
         val streamUrl = call.getString("streamUrl") ?: return call.reject("Missing streamUrl")
-        val positionMs = call.getLong("positionMs") ?: 0L
+        val positionMs = call.getLongCompat("positionMs", 0L)
         val autoPlay = call.getBoolean("autoPlay") ?: true
 
         mainHandler.post {
@@ -208,7 +215,7 @@ class WithoutAudioPlugin : Plugin() {
 
     @PluginMethod
     fun seekTo(call: PluginCall) {
-        val pos = call.getLong("positionMs") ?: 0L
+        val pos = call.getLongCompat("positionMs", 0L)
         mainHandler.post {
             controller?.seekTo(pos.coerceAtLeast(0L))
             call.resolve()
