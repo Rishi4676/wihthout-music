@@ -1,15 +1,14 @@
 {
-  "versionCode": 23,
-  "versionName": "1.16.1",
-  "title": "Permanent Drive Source Error Fix!",
+  "versionCode": 24,
+  "versionName": "1.16.2",
+  "title": "All-in-One Fix: Updates, Drive & Zero Lag!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": false,
   "features": [
-    "Verifies Google actually granted drive.readonly (prevents unchecked-box Source errors forever)",
-    "Revokes stale drive.file-only Android grants automatically during scope upgrade",
-    "Unwraps full ExoPlayer error chain to show exact HTTP status & actionable message",
-    "Includes all v1.16.0 performance, latency, buffering, and traffic-control optimizations"
+    "Fixed CORS bug blocking in-app update checks in Android WebView (now checks natively via Kotlin)",
+    "All 1,079 Google Drive songs + drive.readonly verification & stale grant revocation (fixes Source error)",
+    "Includes zero-lag playback ticks, Drive artwork traffic limiter, 500ms ExoPlayer start & 60fps lists"
   ],
-  "notes": "After updating, tap Play and make sure the Google Drive read-access checkbox is ticked before tapping Continue!"
+  "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }

@@ -19,9 +19,10 @@ interface RemoteVersion {
   notes?: string;
 }
 
-// Check GitHub Release version.json FIRST so the app NEVER prompts for an update before the APK finishes building!
+// CORS-safe endpoints (WebView blocks redirects from github.com -> release-assets.githubusercontent.com!)
+// Native checkLatestVersion() runs in Kotlin with zero CORS; raw.githubusercontent.com & API send ACAO: *.
 const VERSION_CHECK_URL =
-  'https://github.com/Rishi4676/wihthout-music/releases/download/latest/version.json';
+  'https://raw.githubusercontent.com/Rishi4676/wihthout-music/main/public/version.json';
 const FALLBACK_VERSION_URL = 'https://without-music.pages.dev/version.json';
 const CHECK_INTERVAL_MS = 15 * 60_000;
 
@@ -49,15 +50,20 @@ export function UpdateChecker() {
         if (!Number.isFinite(currentBuild) || currentBuild <= 0) return;
 
         let remote: RemoteVersion | null = null;
-        for (const url of [VERSION_CHECK_URL, FALLBACK_VERSION_URL]) {
-          try {
-            const res = await fetch(`${url}?t=${Date.now()}`, { cache: 'no-store' });
-            if (res.ok) {
-              remote = (await res.json()) as RemoteVersion;
-              break;
+        try {
+          remote = (await WithoutUpdater.checkLatestVersion()) as RemoteVersion;
+        } catch {
+          // Fallback for older APKs or web simulation
+          for (const url of [VERSION_CHECK_URL, FALLBACK_VERSION_URL]) {
+            try {
+              const res = await fetch(`${url}?t=${Date.now()}`, { cache: 'no-store' });
+              if (res.ok) {
+                remote = (await res.json()) as RemoteVersion;
+                break;
+              }
+            } catch {
+              // Try next URL
             }
-          } catch {
-            // Try GitHub Releases fallback
           }
         }
         if (remote && Number(remote.versionCode) > currentBuild && remote.apkUrl) {

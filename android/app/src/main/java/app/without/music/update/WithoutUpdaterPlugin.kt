@@ -11,8 +11,10 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import java.io.BufferedInputStream
+import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -46,6 +48,37 @@ class WithoutUpdaterPlugin : Plugin() {
             return conn
         }
         throw IllegalStateException("Too many redirects while downloading update.")
+    }
+
+    /**
+     * Fetches the latest finished release version.json natively (bypasses WebView CORS completely).
+     */
+    @PluginMethod
+    fun checkLatestVersion(call: PluginCall) {
+        val urls = listOf(
+            "https://github.com/Rishi4676/wihthout-music/releases/download/latest/version.json",
+            "https://raw.githubusercontent.com/Rishi4676/wihthout-music/main/public/version.json",
+            "https://without-music.pages.dev/version.json"
+        )
+        Thread {
+            for (rawUrl in urls) {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = openWithRedirect("$rawUrl?t=${System.currentTimeMillis()}")
+                    if (conn.responseCode in 200..299) {
+                        val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                        val res = JSObject(body)
+                        call.resolve(res)
+                        return@Thread
+                    }
+                } catch (_: Exception) {
+                    // Try next endpoint
+                } finally {
+                    conn?.disconnect()
+                }
+            }
+            call.reject("Could not fetch latest version info.")
+        }.start()
     }
 
     @PluginMethod
