@@ -9,10 +9,13 @@ import {
 import { getFirebaseAuth } from '@/services/firebase/config';
 import { WithoutDrive } from './nativeDrivePlugin';
 
-export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+export const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+export const DRIVE_SCOPES = [DRIVE_FILE_SCOPE, DRIVE_READONLY_SCOPE];
+export const DRIVE_SCOPE = DRIVE_SCOPES.join(' ');
 export const GDRIVE_PREFIX = 'gdrive:';
 const DRIVE_FOLDER_NAME = 'WITHOUT Music';
-const TOKEN_STORAGE_KEY = 'without_gdrive_token_v2';
+const TOKEN_STORAGE_KEY = 'without_gdrive_token_v3';
 const PROFILE_STORAGE_PREFIX = 'without_gdrive_profile_v2:';
 const PENDING_DELETES_PREFIX = 'without_gdrive_pending_deletes_v1:';
 const ACTIVE_UID_KEY = 'without_gdrive_active_uid';
@@ -445,7 +448,7 @@ export async function connectGoogleDrive(options?: {
       await WithoutDrive.disconnect().catch(() => undefined);
     }
     const result = await FirebaseAuthentication.signInWithGoogle({
-      scopes: [DRIVE_SCOPE],
+      scopes: DRIVE_SCOPES,
       useCredentialManager: false,
     });
     const accessToken = result.credential?.accessToken;
@@ -459,7 +462,9 @@ export async function connectGoogleDrive(options?: {
 
   const auth = getFirebaseAuth();
   const provider = new GoogleAuthProvider();
-  provider.addScope(DRIVE_SCOPE);
+  for (const scope of DRIVE_SCOPES) {
+    provider.addScope(scope);
+  }
 
   const hintEmail = !shouldShowAccountPicker ? profile?.email || null : null;
   if (shouldShowAccountPicker || !hintEmail) {
@@ -910,11 +915,11 @@ export async function fetchDriveAudioBlobUrl(objectKeyOrId: string): Promise<str
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
     { headers: { Authorization: `Bearer ${token}` } }
   );
-  if (res.status === 401) {
+  if (res.status === 401 || res.status === 403 || res.status === 404) {
     const refreshed = await tryGetDriveTokenSilently(true);
     if (!refreshed) {
       clearDriveActiveToken();
-      throw new DriveAuthNeededError('Google Drive session expired. Reconnect Google Drive to play this track.');
+      throw new DriveAuthNeededError('Google Drive permission update needed. Reconnect Google Drive once to stream all songs.');
     }
     token = refreshed;
     res = await fetch(

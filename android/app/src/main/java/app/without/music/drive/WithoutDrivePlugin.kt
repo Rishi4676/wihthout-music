@@ -24,7 +24,7 @@ class WithoutDrivePlugin : Plugin() {
     @PluginMethod
     fun getSilentAccessToken(call: PluginCall) {
         val scope = call.getString("scope")
-            ?: "https://www.googleapis.com/auth/drive.file"
+            ?: "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly"
         val hintEmail = call.getString("email")?.trim()?.takeIf { it.isNotEmpty() }
         val clearFirst = call.getBoolean("clearToken") ?: false
         val appContext = context.applicationContext
@@ -92,7 +92,10 @@ class WithoutDrivePlugin : Plugin() {
         try {
             val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
                 .requestEmail()
-                .requestScopes(Scope("https://www.googleapis.com/auth/drive.file"))
+                .requestScopes(
+                    Scope("https://www.googleapis.com/auth/drive.file"),
+                    Scope("https://www.googleapis.com/auth/drive.readonly")
+                )
                 .build()
             val client = GoogleSignIn.getClient(context, gso)
             client.signOut().addOnCompleteListener {

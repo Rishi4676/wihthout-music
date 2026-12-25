@@ -1,15 +1,14 @@
 {
-  "versionCode": 19,
-  "versionName": "1.15.0",
-  "title": "Google Drive Sync & 1,000+ Song Reliability!",
+  "versionCode": 20,
+  "versionName": "1.15.1",
+  "title": "Stream All 1,079 Google Drive Songs!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": false,
   "features": [
-    "New Sync Songs button in Cloud Storage imports missing Google Drive tracks into your library",
-    "Automatic retry & backoff for Google Drive rate limits (429/403/5xx) and 401 refresh on <=5 MB uploads",
-    "Silent Drive token refresh loads song cover art automatically after app restarts",
-    "Metadata length clamping & smooth 60fps paginated Library view for 1,000+ songs"
+    "All 1,079 songs from your Google Drive WITHOUT Music folder are now synced to your library",
+    "Added drive.readonly permission so songs uploaded directly to Google Drive stream smoothly",
+    "Includes Sync Songs button, upload retry/backoff, silent cover art refresh, and smooth 60fps pagination"
   ],
-  "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
+  "notes": "After updating, open Cloud Storage and reconnect Google Drive once to grant streaming access to all 1,079 songs."
 }
