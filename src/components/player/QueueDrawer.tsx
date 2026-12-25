@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Trash2, X } from 'lucide-react';
 import { usePlayer } from '@/contexts/PlayerContext';
 import { ArtworkImage } from '@/components/common/ArtworkImage';
-import { formatDuration } from '@/utils/format';
+import { formatTrackDuration } from '@/utils/format';
 import { cn } from '@/utils/cn';
 
 const QUEUE_WINDOW_SIZE = 60;
@@ -123,7 +123,7 @@ export function QueueDrawer() {
                           </div>
                         </button>
                         <span className="text-[11px] tabular-nums text-zinc-500">
-                          {formatDuration(song.duration)}
+                          {formatTrackDuration(song.duration)}
                         </span>
                         {!isCurrent && (
                           <button

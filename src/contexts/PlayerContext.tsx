@@ -124,6 +124,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const mutedRef = useRef(muted);
   const urlExpiresAtRef = useRef<number>(0);
   const lastHistoryWriteRef = useRef<number>(0);
+  const savedDurationIdsRef = useRef<Set<string>>(new Set());
   const refreshAttemptsRef = useRef<number>(0);
   const playRequestIdRef = useRef<number>(0);
   const playSongInternalRef = useRef<(song: Song, startAt?: number) => Promise<void>>(async () => undefined);
@@ -268,15 +269,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           setDuration(dur);
         }
 
-        // Save history position every 25 seconds while playing (Firestore traffic-friendly)
+        // Persist missing track duration immediately as soon as real metadata loads
         const song = currentSongRef.current;
         const activeUser = userRef.current;
+        if (
+          activeUser &&
+          song &&
+          song.duration <= 0 &&
+          dur > 1 &&
+          !savedDurationIdsRef.current.has(song.songId)
+        ) {
+          savedDurationIdsRef.current.add(song.songId);
+          void updateSongMetadata(activeUser.uid, song.songId, { duration: dur }).catch(() => {
+            savedDurationIdsRef.current.delete(song.songId);
+          });
+        }
+
+        // Save history position every 25 seconds while playing (Firestore traffic-friendly)
         if (activeUser && song && time > 3 && Date.now() - lastHistoryWriteRef.current > 25_000) {
           lastHistoryWriteRef.current = Date.now();
           void recordPlaybackHistory(activeUser.uid, song.songId, time, false).catch(() => undefined);
-          if (song.duration === 0 && dur > 1) {
-            void updateSongMetadata(activeUser.uid, song.songId, { duration: dur }).catch(() => undefined);
-          }
         }
       },
       onEnded: () => {

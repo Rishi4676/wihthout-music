@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Clock,
@@ -19,6 +20,7 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { useDeleteSong } from '@/hooks/useDeleteSong';
 import { formatBytes } from '@/utils/format';
 import { R2_FREE_TIER_TARGET_BYTES } from '@/utils/constants';
+import { isGdriveKey } from '@/services/storage/googleDriveService';
 import type { Song } from '@/types';
 
 export function HomePage() {
@@ -35,6 +37,23 @@ export function HomePage() {
   const used = profile?.storageUsed ?? 0;
   const quota = profile?.storageQuota || R2_FREE_TIER_TARGET_BYTES;
   const pct = Math.min(100, quota > 0 ? (used / quota) * 100 : 0);
+
+  const { driveBytes, driveCount, b2Count } = useMemo(() => {
+    let bytes = 0;
+    let dCount = 0;
+    let bCount = 0;
+    for (const s of songs) {
+      if (s.storageProvider === 'gdrive' || isGdriveKey(s.r2ObjectKey)) {
+        bytes += s.fileSize || 0;
+        dCount += 1;
+      } else {
+        bCount += 1;
+      }
+    }
+    return { driveBytes: bytes, driveCount: dCount, b2Count: bCount };
+  }, [songs]);
+
+  const totalCloudBytes = used + driveBytes;
 
   const handleFavorite = async (song: Song) => {
     if (!user) return;
@@ -112,12 +131,17 @@ export function HomePage() {
           >
             <div className="flex items-center gap-2 text-xs text-zinc-400">
               <HardDrive className="h-3.5 w-3.5 text-blue-400" />
-              Storage ({pct.toFixed(0)}%)
+              Cloud Storage
             </div>
             <p className="mt-1.5 font-display text-lg font-semibold text-white truncate">
-              {formatBytes(used, 1)}
+              {formatBytes(totalCloudBytes, 1)}
             </p>
-            <p className="mt-0.5 text-[10px] text-zinc-500">B2 10 GB · +15 GB Drive</p>
+            <p className="mt-0.5 truncate text-[10px] text-zinc-400">
+              Drive: {formatBytes(driveBytes, 1)} ({driveCount}) · B2: {formatBytes(used, 1)} ({b2Count})
+            </p>
+            {pct > 0 && (
+              <p className="mt-0.5 text-[10px] text-zinc-500">B2 quota {pct.toFixed(0)}% used</p>
+            )}
           </Link>
         </div>
       </section>

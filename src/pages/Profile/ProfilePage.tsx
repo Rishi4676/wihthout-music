@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ChevronRight,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLibrary } from '@/contexts/LibraryContext';
+import { isGdriveKey } from '@/services/storage/googleDriveService';
 import { formatBytes } from '@/utils/format';
 import { R2_FREE_TIER_TARGET_BYTES } from '@/utils/constants';
 
@@ -28,11 +30,21 @@ export function ProfilePage() {
   const used = profile?.storageUsed ?? 0;
   const quota = profile?.storageQuota || R2_FREE_TIER_TARGET_BYTES;
 
+  const driveBytes = useMemo(() => {
+    let total = 0;
+    for (const s of songs) {
+      if (s.storageProvider === 'gdrive' || isGdriveKey(s.r2ObjectKey)) {
+        total += s.fileSize || 0;
+      }
+    }
+    return total;
+  }, [songs]);
+
   const links = [
     { label: 'Playlists', to: '/playlists', icon: ListMusic, meta: `${playlists.length}` },
     { label: 'Favourites', to: '/favorites', icon: Heart, meta: `${favoriteSongs.length}` },
     { label: 'Recently Played', to: '/history', icon: Clock, meta: '' },
-    { label: 'Cloud Storage', to: '/storage', icon: HardDrive, meta: formatBytes(used, 1) },
+    { label: 'Cloud Storage', to: '/storage', icon: HardDrive, meta: formatBytes(used + driveBytes, 1) },
     { label: 'Android App & Updates', to: '/download', icon: Download, meta: 'Latest' },
     { label: 'Settings', to: '/settings', icon: Settings, meta: '' },
   ];
@@ -47,7 +59,7 @@ export function ProfilePage() {
           <h1 className="truncate font-display text-2xl font-semibold text-white">{name}</h1>
           <p className="truncate text-xs text-zinc-400">{user?.email}</p>
           <p className="mt-1 text-xs text-violet-300">
-            {songs.length} tracks · {formatBytes(used, 1)} / {formatBytes(quota, 0)} B2 · +15 GB Drive
+            {songs.length} tracks · Drive: {formatBytes(driveBytes, 1)} · B2: {formatBytes(used, 1)} / {formatBytes(quota, 0)}
           </p>
         </div>
       </div>

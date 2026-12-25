@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   Clock,
@@ -15,7 +16,9 @@ import {
 } from 'lucide-react';
 import { WithoutLogo } from '@/components/common/WithoutLogo';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLibrary } from '@/contexts/LibraryContext';
 import { useUploadStatus } from '@/contexts/UploadContext';
+import { isGdriveKey } from '@/services/storage/googleDriveService';
 import { formatBytes } from '@/utils/format';
 import { R2_FREE_TIER_TARGET_BYTES } from '@/utils/constants';
 import { cn } from '@/utils/cn';
@@ -40,10 +43,21 @@ const SYSTEM_NAV = [
 
 export function DesktopSidebar() {
   const { profile } = useAuth();
+  const { songs } = useLibrary();
   const { isUploading } = useUploadStatus();
   const used = profile?.storageUsed ?? 0;
   const quota = profile?.storageQuota || R2_FREE_TIER_TARGET_BYTES;
   const pct = Math.min(100, quota > 0 ? (used / quota) * 100 : 0);
+
+  const driveBytes = useMemo(() => {
+    let total = 0;
+    for (const s of songs) {
+      if (s.storageProvider === 'gdrive' || isGdriveKey(s.r2ObjectKey)) {
+        total += s.fileSize || 0;
+      }
+    }
+    return total;
+  }, [songs]);
 
   return (
     <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-white/[0.06] bg-obsidian/90 px-4 py-6">
@@ -121,23 +135,23 @@ export function DesktopSidebar() {
         </div>
       </nav>
 
-      {/* Cloud Storage Snapshot */}
+      {/* Cloud Storage Snapshot (B2 + Google Drive) */}
       <NavLink
         to="/storage"
         className="mt-4 rounded-2xl border border-white/[0.07] bg-charcoal/80 p-3.5 transition hover:border-violet-500/30"
       >
         <div className="flex items-center justify-between text-xs">
           <span className="font-medium text-zinc-300">Private Cloud</span>
-          <span className="text-zinc-500">{pct.toFixed(0)}%</span>
+          <span className="text-zinc-400">{formatBytes(used + driveBytes, 1)}</span>
         </div>
         <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
           <div
             className="h-full rounded-full bg-brand-gradient transition-all duration-500"
-            style={{ width: `${Math.max(pct > 0 ? 2 : 0, pct)}%` }}
+            style={{ width: `${Math.max(pct > 0 ? 2 : driveBytes > 0 ? 4 : 0, pct)}%` }}
           />
         </div>
-        <p className="mt-2 text-[11px] text-zinc-500">
-          {formatBytes(used)} / {formatBytes(quota)} B2 · +15 GB Drive
+        <p className="mt-2 text-[11px] text-zinc-400 truncate">
+          Drive: {formatBytes(driveBytes, 1)} · B2: {formatBytes(used, 1)} / {formatBytes(quota, 0)}
         </p>
       </NavLink>
     </aside>

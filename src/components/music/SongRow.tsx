@@ -17,7 +17,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { fetchStreamUrlCached } from '@/services/music/streamUrlCache';
 import { isGdriveKey } from '@/services/storage/googleDriveService';
 import { ArtworkImage } from '@/components/common/ArtworkImage';
-import { formatBytes, formatDuration } from '@/utils/format';
+import { formatBytes, formatTrackDuration } from '@/utils/format';
 import { cn } from '@/utils/cn';
 import type { Song } from '@/types';
 
@@ -144,7 +144,7 @@ export const SongRow = memo(function SongRow({
           </p>
           <p className="mt-0.5 truncate text-xs text-zinc-400">
             <span className="sm:hidden tabular-nums text-zinc-500">
-              {formatDuration(song.duration)} ·{' '}
+              {formatTrackDuration(song.duration)} ·{' '}
             </span>
             {song.artist || 'Unknown Artist'}
           </p>
@@ -165,7 +165,7 @@ export const SongRow = memo(function SongRow({
 
       {/* Duration (tablet/desktop; shown inline on mobile subtitle) */}
       <span className="hidden sm:block w-12 shrink-0 text-right text-xs tabular-nums text-zinc-500">
-        {formatDuration(song.duration)}
+        {formatTrackDuration(song.duration)}
       </span>
 
       {/* Quick Favorite (desktop/tablet; inside menu on mobile so title never squishes) */}
