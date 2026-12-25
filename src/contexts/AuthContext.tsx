@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -148,6 +149,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signInWithGoogle = useCallback(async () => {
+    if (Capacitor.isNativePlatform()) {
+      throw new Error(
+        'Google popup sign-in is disabled inside the Android app to avoid the browser redirect error. Please sign in with Email & Password (or tap "Forgot password?" to set a password for your Google email).'
+      );
+    }
     try {
       const auth = getFirebaseAuth();
       await signInWithPopup(auth, googleProvider);
