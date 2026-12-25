@@ -117,6 +117,7 @@ export function HomePage() {
             <p className="mt-1.5 font-display text-lg font-semibold text-white truncate">
               {formatBytes(used, 1)}
             </p>
+            <p className="mt-0.5 text-[10px] text-zinc-500">B2 10 GB · +15 GB Drive</p>
           </Link>
         </div>
       </section>

@@ -1,6 +1,11 @@
 import { Capacitor } from '@capacitor/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
-import { GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  linkWithPopup,
+  reauthenticateWithPopup,
+  signInWithPopup,
+} from 'firebase/auth';
 import { getFirebaseAuth } from '@/services/firebase/config';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
@@ -103,11 +108,15 @@ export async function connectGoogleDrive(): Promise<string> {
   provider.addScope(DRIVE_SCOPE);
   provider.setCustomParameters({ prompt: 'select_account' });
 
-  const result = auth.currentUser
-    ? await reauthenticateWithPopup(auth.currentUser, provider).catch(() =>
-        signInWithPopup(auth, provider)
-      )
-    : await signInWithPopup(auth, provider);
+  let result;
+  if (auth.currentUser) {
+    const hasGoogle = auth.currentUser.providerData.some((p) => p.providerId === 'google.com');
+    result = hasGoogle
+      ? await reauthenticateWithPopup(auth.currentUser, provider)
+      : await linkWithPopup(auth.currentUser, provider);
+  } else {
+    result = await signInWithPopup(auth, provider);
+  }
 
   const credential = GoogleAuthProvider.credentialFromResult(result);
   const accessToken = credential?.accessToken;
