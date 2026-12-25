@@ -283,9 +283,14 @@ export function uploadFileToGoogleDrive(params: {
       xhr.open('PUT', uploadUrl, true);
       xhr.setRequestHeader('Content-Type', contentType);
 
+      let lastEmit = 0;
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable) {
-          params.onProgress?.(ev.loaded, ev.total);
+          const now = Date.now();
+          if (now - lastEmit >= 150 || ev.loaded >= ev.total) {
+            lastEmit = now;
+            params.onProgress?.(ev.loaded, ev.total);
+          }
         }
       };
 

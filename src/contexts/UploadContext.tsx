@@ -352,9 +352,14 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
   const startAllQueued = useCallback(async () => {
     const queued = tasksRef.current.filter((t) => t.status === 'queued');
-    for (const task of queued) {
-      await startUpload(task.id);
-    }
+    let nextIdx = 0;
+    const workers = Array.from({ length: Math.min(2, queued.length) }, async () => {
+      while (nextIdx < queued.length) {
+        const task = queued[nextIdx++];
+        if (task) await startUpload(task.id);
+      }
+    });
+    await Promise.all(workers);
   }, [startUpload]);
 
   const cancelTask = useCallback(

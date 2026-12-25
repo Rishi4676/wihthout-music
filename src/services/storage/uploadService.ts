@@ -18,16 +18,21 @@ export interface UploadAbortHandle {
   abort: () => void;
 }
 
+const MULTIPART_CONCURRENCY = 3;
+const PART_MAX_RETRIES = 2;
+const PROGRESS_THROTTLE_MS = 150;
+
 function putBlobWithProgress(
   url: string,
   body: Blob,
   headers: Record<string, string>,
   onProgress: (loaded: number) => void,
-  registerXhr: (xhr: XMLHttpRequest | null) => void
+  onRegister?: (xhr: XMLHttpRequest) => void,
+  onUnregister?: (xhr: XMLHttpRequest) => void
 ): Promise<{ etag: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    registerXhr(xhr);
+    onRegister?.(xhr);
     xhr.open('PUT', url, true);
     Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v));
 
@@ -38,22 +43,30 @@ function putBlobWithProgress(
     };
 
     xhr.onload = () => {
-      registerXhr(null);
+      onUnregister?.(xhr);
       if (xhr.status >= 200 && xhr.status < 300) {
         const etag = xhr.getResponseHeader('ETag') || '';
         resolve({ etag: etag.replace(/"/g, '') });
       } else {
-        reject(new Error(`Direct cloud upload failed (HTTP ${xhr.status}). Check bucket CORS and signing config.`));
+        reject(
+          new Error(
+            `Direct cloud upload failed (HTTP ${xhr.status}). Check bucket CORS and signing config.`
+          )
+        );
       }
     };
 
     xhr.onerror = () => {
-      registerXhr(null);
-      reject(new Error('Network error during direct cloud upload. Check your connection and bucket CORS policy.'));
+      onUnregister?.(xhr);
+      reject(
+        new Error(
+          'Network error during direct cloud upload. Check your connection and bucket CORS policy.'
+        )
+      );
     };
 
     xhr.onabort = () => {
-      registerXhr(null);
+      onUnregister?.(xhr);
       const err = new Error('Upload canceled');
       err.name = 'AbortError';
       reject(err);
@@ -71,13 +84,7 @@ export async function uploadArtworkBlob(
     mimeType: file.type || 'image/jpeg',
     size: file.size,
   });
-  await putBlobWithProgress(
-    auth.uploadUrl,
-    file,
-    { 'Content-Type': auth.contentType },
-    () => undefined,
-    () => undefined
-  );
+  await putBlobWithProgress(auth.uploadUrl, file, { 'Content-Type': auth.contentType }, () => undefined);
   return auth.objectKey;
 }
 
@@ -91,18 +98,33 @@ export function executeSongUpload(params: {
   duration: number;
   getIdToken: (force?: boolean) => Promise<string>;
   callbacks: UploadExecutionCallbacks;
-}): { promise: Promise<{ songId: string; fileSize: number; artworkObjectKey: string | null }>; controller: UploadAbortHandle } {
+}): {
+  promise: Promise<{ songId: string; fileSize: number; artworkObjectKey: string | null }>;
+  controller: UploadAbortHandle;
+} {
   let canceled = false;
-  let activeXhr: XMLHttpRequest | null = null;
+  const activeXhrs = new Set<XMLHttpRequest>();
   let activeMultipart: { objectKey: string; uploadId: string } | null = null;
+  let lastProgressEmit = 0;
+
+  const emitProgressThrottled = (loaded: number, total: number, force = false) => {
+    const now = Date.now();
+    if (force || now - lastProgressEmit >= PROGRESS_THROTTLE_MS || loaded >= total) {
+      lastProgressEmit = now;
+      params.callbacks.onProgress(loaded, total);
+    }
+  };
+
+  const registerXhr = (xhr: XMLHttpRequest) => activeXhrs.add(xhr);
+  const unregisterXhr = (xhr: XMLHttpRequest) => activeXhrs.delete(xhr);
 
   const controller: UploadAbortHandle = {
     abort: () => {
       canceled = true;
-      if (activeXhr) {
-        activeXhr.abort();
-        activeXhr = null;
+      for (const xhr of activeXhrs) {
+        xhr.abort();
       }
+      activeXhrs.clear();
       if (activeMultipart) {
         const mp = activeMultipart;
         activeMultipart = null;
@@ -134,73 +156,107 @@ export function executeSongUpload(params: {
     throwIfCanceled();
     params.callbacks.onStatus('uploading');
 
-    // Optional artwork upload directly to R2
-    let artworkObjectKey: string | null = null;
-    if (params.artworkFile && auth.artwork) {
-      await putBlobWithProgress(
-        auth.artwork.uploadUrl,
-        params.artworkFile,
-        { 'Content-Type': auth.artwork.contentType },
-        () => undefined,
-        (xhr) => {
-          activeXhr = xhr;
-        }
-      );
-      artworkObjectKey = auth.artwork.objectKey;
-      throwIfCanceled();
-    }
+    // Upload artwork in PARALLEL with audio so large files start instantly
+    const artworkPromise: Promise<string | null> =
+      params.artworkFile && auth.artwork
+        ? putBlobWithProgress(
+            auth.artwork.uploadUrl,
+            params.artworkFile,
+            { 'Content-Type': auth.artwork.contentType },
+            () => undefined,
+            registerXhr,
+            unregisterXhr
+          )
+            .then(() => auth.artwork!.objectKey)
+            .catch(() => null)
+        : Promise.resolve(null);
 
     if (auth.mode === 'single' && auth.uploadUrl) {
       await putBlobWithProgress(
         auth.uploadUrl,
         params.file,
         auth.requiredHeaders,
-        (loaded) => params.callbacks.onProgress(loaded, params.file.size),
-        (xhr) => {
-          activeXhr = xhr;
-        }
+        (loaded) => emitProgressThrottled(loaded, params.file.size),
+        registerXhr,
+        unregisterXhr
       );
     } else if (auth.mode === 'multipart' && auth.uploadId) {
       const partSize = auth.partSize || MULTIPART_CHUNK_BYTES;
       const totalParts = auth.totalParts || Math.ceil(params.file.size / partSize);
       activeMultipart = { objectKey: auth.objectKey, uploadId: auth.uploadId };
 
+      const partLoaded = new Array<number>(totalParts).fill(0);
       const completedParts: Array<{ partNumber: number; etag: string }> = [];
-      let uploadedBeforePart = 0;
+      let nextPartIndex = 1;
+
+      const reportTotal = () => {
+        const sum = partLoaded.reduce((acc, n) => acc + n, 0);
+        emitProgressThrottled(Math.min(sum, params.file.size), params.file.size);
+      };
+
+      const uploadOnePart = async (partNumber: number): Promise<void> => {
+        const start = (partNumber - 1) * partSize;
+        const end = Math.min(start + partSize, params.file.size);
+        const chunk = params.file.slice(start, end);
+
+        let lastErr: unknown = null;
+        for (let attempt = 0; attempt <= PART_MAX_RETRIES; attempt += 1) {
+          throwIfCanceled();
+          try {
+            const partAuth = await requestMultipartPartUrl(params.getIdToken, {
+              objectKey: auth.objectKey,
+              uploadId: auth.uploadId!,
+              partNumber,
+            });
+
+            const { etag } = await putBlobWithProgress(
+              partAuth.uploadUrl,
+              chunk,
+              {},
+              (loaded) => {
+                partLoaded[partNumber - 1] = loaded;
+                reportTotal();
+              },
+              registerXhr,
+              unregisterXhr
+            );
+
+            if (!etag) {
+              throw new Error(
+                `Missing ETag header on multipart part ${partNumber}. Ensure ETag is exposed in your bucket CORS policy.`
+              );
+            }
+
+            partLoaded[partNumber - 1] = chunk.size;
+            reportTotal();
+            completedParts.push({ partNumber, etag });
+            return;
+          } catch (err) {
+            if (err instanceof Error && err.name === 'AbortError') throw err;
+            lastErr = err;
+            partLoaded[partNumber - 1] = 0;
+            if (attempt < PART_MAX_RETRIES) {
+              await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+            }
+          }
+        }
+        throw lastErr instanceof Error ? lastErr : new Error(`Part ${partNumber} upload failed.`);
+      };
 
       try {
-        for (let partNumber = 1; partNumber <= totalParts; partNumber += 1) {
-          throwIfCanceled();
-          const start = (partNumber - 1) * partSize;
-          const end = Math.min(start + partSize, params.file.size);
-          const chunk = params.file.slice(start, end);
-
-          const partAuth = await requestMultipartPartUrl(params.getIdToken, {
-            objectKey: auth.objectKey,
-            uploadId: auth.uploadId,
-            partNumber,
-          });
-
-          const { etag } = await putBlobWithProgress(
-            partAuth.uploadUrl,
-            chunk,
-            {},
-            (loaded) => params.callbacks.onProgress(uploadedBeforePart + loaded, params.file.size),
-            (xhr) => {
-              activeXhr = xhr;
-            }
-          );
-
-          if (!etag) {
-            throw new Error(
-              `Missing ETag header on multipart part ${partNumber}. Ensure ETag is exposed in your bucket CORS policy.`
-            );
+        const workerCount = Math.min(MULTIPART_CONCURRENCY, totalParts);
+        const workers = Array.from({ length: workerCount }, async () => {
+          while (true) {
+            throwIfCanceled();
+            const current = nextPartIndex;
+            nextPartIndex += 1;
+            if (current > totalParts) return;
+            await uploadOnePart(current);
           }
+        });
+        await Promise.all(workers);
 
-          uploadedBeforePart += chunk.size;
-          completedParts.push({ partNumber, etag });
-        }
-
+        completedParts.sort((a, b) => a.partNumber - b.partNumber);
         await completeMultipartUpload(params.getIdToken, {
           objectKey: auth.objectKey,
           uploadId: auth.uploadId,
@@ -219,9 +275,10 @@ export function executeSongUpload(params: {
       throw new Error('Server returned an invalid upload authorization response.');
     }
 
+    const artworkObjectKey = await artworkPromise;
     throwIfCanceled();
     params.callbacks.onStatus('verifying');
-    params.callbacks.onProgress(params.file.size, params.file.size);
+    emitProgressThrottled(params.file.size, params.file.size, true);
 
     const confirmed = await confirmUpload(params.getIdToken, {
       songId: auth.songId,

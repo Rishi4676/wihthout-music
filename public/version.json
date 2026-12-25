@@ -1,16 +1,16 @@
 {
-  "versionCode": 12,
-  "versionName": "1.8.0",
+  "versionCode": 13,
+  "versionName": "1.9.0",
   "title": "Update and enjoy the music!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": false,
   "features": [
-    "Mood-aware daily notifications tailored to your real genre, artist & song",
-    "Android notification channel + Test Alert button in Settings",
-    "In-app updater with live download progress bar (no Chrome!)",
-    "Smart 'No Internet' popup & instant 0 ms song delete",
-    "Signed Release APK — updates right in place without uninstalling"
+    "3× faster large file uploads (parallel multipart chunks + auto-retry)",
+    "Smooth, lag-free UI during huge uploads (throttled progress updates)",
+    "2 songs upload simultaneously with parallel artwork uploading",
+    "Mood-aware daily notifications & in-app updater (no Chrome!)",
+    "Smart 'No Internet' popup & instant 0 ms song delete"
   ],
-  "notes": "Updates right inside WITHOUT — no browser, no uninstall needed!"
+  "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }
