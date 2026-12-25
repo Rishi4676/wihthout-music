@@ -89,6 +89,7 @@ class WithoutDrivePlugin : Plugin() {
 
     @PluginMethod
     fun disconnect(call: PluginCall) {
+        val revoke = call.getBoolean("revoke") ?: false
         try {
             val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
                 .requestEmail()
@@ -98,8 +99,16 @@ class WithoutDrivePlugin : Plugin() {
                 )
                 .build()
             val client = GoogleSignIn.getClient(context, gso)
-            client.signOut().addOnCompleteListener {
-                call.resolve()
+            if (revoke) {
+                client.revokeAccess().addOnCompleteListener {
+                    client.signOut().addOnCompleteListener {
+                        call.resolve()
+                    }
+                }
+            } else {
+                client.signOut().addOnCompleteListener {
+                    call.resolve()
+                }
             }
         } catch (_: Exception) {
             call.resolve()

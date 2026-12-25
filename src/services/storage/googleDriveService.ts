@@ -159,6 +159,29 @@ export function hydrateDriveConnectionFromProfile(
   }
 }
 
+async function verifyTokenHasDriveReadonly(accessToken: string): Promise<{
+  ok: boolean;
+  grantedScopes: string;
+}> {
+  try {
+    const res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`
+    );
+    if (!res.ok) {
+      // Network/tokeninfo quirk — don't falsely block a valid token
+      return { ok: true, grantedScopes: '' };
+    }
+    const data = (await res.json()) as { scope?: string };
+    const granted = data.scope || '';
+    const hasReadonly =
+      granted.includes(DRIVE_READONLY_SCOPE) ||
+      granted.split(/\s+/).includes('https://www.googleapis.com/auth/drive');
+    return { ok: hasReadonly, grantedScopes: granted };
+  } catch {
+    return { ok: true, grantedScopes: '' };
+  }
+}
+
 function saveToken(accessToken: string, expiresInSec = 3500, email?: string | null): void {
   const uid = resolveActiveUid();
   const entry: StoredDriveToken = {
@@ -321,7 +344,7 @@ export function clearDriveSession(): void {
     }
   }
   if (Capacitor.isNativePlatform()) {
-    void WithoutDrive.disconnect().catch(() => undefined);
+    void WithoutDrive.disconnect({ revoke: false }).catch(() => undefined);
   }
   emitDriveStateChange();
 }
@@ -426,6 +449,12 @@ export async function tryGetDriveTokenSilently(forceRefresh = false): Promise<st
           clearToken: forceRefresh,
         });
         if (res.accessToken) {
+          if (forceRefresh || profile.scopeVersion !== DRIVE_SCOPE_VERSION) {
+            const check = await verifyTokenHasDriveReadonly(res.accessToken);
+            if (!check.ok) {
+              return null;
+            }
+          }
           saveToken(res.accessToken, 3400, res.email ?? profile.email ?? null);
           return res.accessToken;
         }
@@ -472,8 +501,8 @@ export async function connectGoogleDrive(options?: {
 
   if (Capacitor.isNativePlatform()) {
     if (shouldShowAccountPicker) {
-      // Clear cached GoogleSignIn selection so Android ALWAYS shows the account picker on first connect / switch
-      await WithoutDrive.disconnect().catch(() => undefined);
+      // Revoke stale drive.file-only grant when upgrading scopes so Google shows the fresh checkbox screen
+      await WithoutDrive.disconnect({ revoke: needsScopeUpgrade }).catch(() => undefined);
     }
     const result = await FirebaseAuthentication.signInWithGoogle({
       scopes: DRIVE_SCOPES,
@@ -483,6 +512,14 @@ export async function connectGoogleDrive(options?: {
     const email = result.user?.email ?? (!isFirstTimeConnect ? profile?.email : null) ?? null;
     if (!accessToken) {
       throw new Error('Could not get Google Drive permission. Please try again and allow Drive access.');
+    }
+    const scopeCheck = await verifyTokenHasDriveReadonly(accessToken);
+    if (!scopeCheck.ok) {
+      clearDriveActiveToken();
+      await WithoutDrive.disconnect({ revoke: true }).catch(() => undefined);
+      throw new Error(
+        'Please tick "See and download all your Google Drive files" on the Google permission screen and tap Continue.'
+      );
     }
     saveToken(accessToken, 3400, email);
     return { accessToken, email };
@@ -526,6 +563,13 @@ export async function connectGoogleDrive(options?: {
   const email = result.user?.email ?? hintEmail ?? null;
   if (!accessToken) {
     throw new Error('Google Drive access token was not returned. Please allow Drive permission and try again.');
+  }
+  const scopeCheck = await verifyTokenHasDriveReadonly(accessToken);
+  if (!scopeCheck.ok) {
+    clearDriveActiveToken();
+    throw new Error(
+      'Please tick "See and download all your Google Drive files" on the Google permission screen and tap Continue.'
+    );
   }
   saveToken(accessToken, 3400, email);
   return { accessToken, email };

@@ -16,9 +16,10 @@ export interface WithoutDrivePlugin {
   }>;
 
   /**
-   * Clears the cached GoogleSignIn account ONLY when the user explicitly clicks Disconnect.
+   * Clears the cached GoogleSignIn account (and optionally revokes stale grants
+   * when upgrading Drive OAuth scopes so Google displays the fresh consent screen).
    */
-  disconnect(): Promise<void>;
+  disconnect(options?: { revoke?: boolean }): Promise<void>;
 }
 
 export const WithoutDrive = registerPlugin<WithoutDrivePlugin>('WithoutDrive');

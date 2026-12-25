@@ -14,7 +14,7 @@ export interface NativeTrackMetadata {
 
 export interface WithoutAudioPlugin {
   playTrack(options: NativeTrackMetadata): Promise<void>;
-  updateStreamUrl(options: { songId: string; streamUrl: string; positionMs?: number; autoPlay?: boolean }): Promise<void>;
+  updateStreamUrl(options: { songId: string; streamUrl: string; authToken?: string | null; positionMs?: number; autoPlay?: boolean }): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;
   stop(): Promise<void>;

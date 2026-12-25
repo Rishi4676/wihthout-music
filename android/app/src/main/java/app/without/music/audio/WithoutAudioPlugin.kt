@@ -77,16 +77,27 @@ class WithoutAudioPlugin : Plugin() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val httpCause = error.cause as? HttpDataSource.InvalidResponseCodeException
-                val statusCode = httpCause?.responseCode
+                var cause: Throwable? = error.cause
+                var statusCode: Int? = null
+                var depth = 0
+                while (cause != null && depth < 4) {
+                    if (cause is HttpDataSource.InvalidResponseCodeException) {
+                        statusCode = cause.responseCode
+                        break
+                    }
+                    cause = cause.cause
+                    depth++
+                }
                 val detail = if (statusCode != null) {
                     if (statusCode == 401 || statusCode == 403 || statusCode == 404) {
-                        "Google Drive access needed (HTTP $statusCode). Reconnect Google Drive in Cloud Storage."
+                        "Google Drive access needed (HTTP $statusCode). Reconnect Google Drive and tick read access."
                     } else {
-                        "Stream error (HTTP $statusCode)."
+                        "Stream error (HTTP $statusCode). Tap Play to retry."
                     }
                 } else {
-                    error.message ?: "Stream playback interrupted."
+                    val causeMsg = error.cause?.message
+                    if (!causeMsg.isNullOrBlank()) "${error.message ?: "Stream error"} ($causeMsg)"
+                    else error.message ?: "Stream playback interrupted."
                 }
                 if (statusCode == 401 || statusCode == 403 || statusCode == 404) {
                     WithoutPlaybackService.driveAuthToken = null
@@ -219,6 +230,9 @@ class WithoutAudioPlugin : Plugin() {
         val streamUrl = call.getString("streamUrl") ?: return call.reject("Missing streamUrl")
         val positionMs = call.getLongCompat("positionMs", 0L)
         val autoPlay = call.getBoolean("autoPlay") ?: true
+        if (call.hasOption("authToken")) {
+            WithoutPlaybackService.driveAuthToken = call.getString("authToken")
+        }
 
         withController(call) { player ->
             val oldMeta = player.currentMediaItem?.mediaMetadata ?: MediaMetadata.EMPTY
