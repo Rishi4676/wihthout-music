@@ -22,8 +22,9 @@ import { useLibrary } from '@/contexts/LibraryContext';
 import { usePlayer } from '@/contexts/PlayerContext';
 import { useToast } from '@/contexts/ToastContext';
 import {
+  analyzeUserMoodProfile,
   areRemindersEnabled,
-  predictPeakListeningHour,
+  sendTestMoodNotification,
   setRemindersEnabled,
   syncDailyMusicReminders,
 } from '@/services/notifications/musicReminders';
@@ -62,7 +63,8 @@ export function SettingsPage() {
     }
   });
   const [dailyReminders, setDailyReminders] = useState(() => areRemindersEnabled());
-  const peakHour = useMemo(() => predictPeakListeningHour(history), [history]);
+  const moodProfile = useMemo(() => analyzeUserMoodProfile(history, songs), [history, songs]);
+  const [testingNotify, setTestingNotify] = useState(false);
   const [sleepOpen, setSleepOpen] = useState(false);
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [dupOpen, setDupOpen] = useState(false);
@@ -116,15 +118,32 @@ export function SettingsPage() {
   const toggleDailyReminders = async (checked: boolean) => {
     setDailyReminders(checked);
     setRemindersEnabled(checked);
-    const ok = await syncDailyMusicReminders(history, checked);
+    const ok = await syncDailyMusicReminders(history, songs, checked);
     if (checked) {
       if (ok) {
-        toast.success('Daily music reminders ON', 'Morning, afternoon, evening, and night vibes scheduled.');
+        toast.success(
+          'Daily mood reminders ON',
+          `Detected mood: ${moodProfile.moodLabel}. Morning, afternoon, evening & night vibes scheduled.`
+        );
       } else {
         toast.info('Reminders enabled', 'Allow notifications in your device settings to receive daily music alerts.');
       }
     } else {
       toast.info('Daily reminders turned off');
+    }
+  };
+
+  const handleTestMoodNotification = async () => {
+    setTestingNotify(true);
+    try {
+      const res = await sendTestMoodNotification(history, songs);
+      if (res.sent) {
+        toast.success(res.title, res.body);
+      } else {
+        toast.info('Allow notifications to preview', res.body);
+      }
+    } finally {
+      setTestingNotify(false);
     }
   };
 
@@ -249,21 +268,37 @@ export function SettingsPage() {
           />
         </label>
 
-        <label className="flex items-center justify-between gap-4 rounded-2xl border border-white/[0.05] bg-obsidian px-4 py-3 cursor-pointer">
-          <div>
-            <p className="text-sm font-medium text-white">Daily music mood reminders</p>
-            <p className="text-xs text-zinc-500">
-              Morning, afternoon, evening &amp; night vibes
-              {peakHour !== null ? ` · Predicted peak hour: ${peakHour}:00` : ' · Adapts as you listen'}
-            </p>
+        <div className="rounded-2xl border border-white/[0.05] bg-obsidian px-4 py-3 space-y-2.5">
+          <label className="flex items-center justify-between gap-4 cursor-pointer">
+            <div>
+              <p className="text-sm font-medium text-white">Daily music mood reminders</p>
+              <p className="text-xs text-zinc-500">
+                Mood: <span className="text-violet-300">{moodProfile.moodLabel}</span>
+                {moodProfile.topGenre ? ` · ${moodProfile.topGenre}` : ''}
+                {moodProfile.peakHour !== null ? ` · Peak: ${moodProfile.peakHour}:00` : ''}
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={dailyReminders}
+              onChange={(e) => void toggleDailyReminders(e.target.checked)}
+              className="h-4 w-4 accent-violet-500"
+            />
+          </label>
+          <div className="flex items-center justify-between gap-3 border-t border-white/[0.05] pt-2.5 text-[11px] text-zinc-500">
+            <span>
+              Adapts morning, afternoon, evening &amp; night messages to your listening mood.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleTestMoodNotification()}
+              disabled={testingNotify}
+              className="btn-secondary shrink-0 py-1 px-2.5 text-[11px]"
+            >
+              {testingNotify ? 'Sending...' : 'Test Alert'}
+            </button>
           </div>
-          <input
-            type="checkbox"
-            checked={dailyReminders}
-            onChange={(e) => void toggleDailyReminders(e.target.checked)}
-            className="h-4 w-4 accent-violet-500"
-          />
-        </label>
+        </div>
 
         <label className="flex items-center justify-between gap-4 rounded-2xl border border-white/[0.05] bg-obsidian px-4 py-3 cursor-pointer">
           <div>

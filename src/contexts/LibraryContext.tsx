@@ -58,9 +58,11 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       if (loadedCount >= 2) setLoading(false);
     };
 
+    let latestSongs: Song[] = [];
     const unsubSongs = subscribeSongs(
       user.uid,
       (data) => {
+        latestSongs = data;
         setSongs(data);
         markLoaded();
         // Pre-sign the first 15 songs in 1 batch request (zero audio bytes downloaded)
@@ -95,7 +97,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       user.uid,
       (data) => {
         setHistory(data);
-        void syncDailyMusicReminders(data, false);
+        void syncDailyMusicReminders(data, latestSongs, true);
       },
       (err) => console.warn('History error:', err)
     );
