@@ -22,6 +22,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import {
   connectGoogleDrive,
+  getStoredDriveFolderId,
   isDriveConnected,
   onDriveStateChange,
 } from '@/services/storage/googleDriveService';
@@ -314,7 +315,11 @@ export function UploadPage() {
       const res = await connectGoogleDrive({ forceAccountPicker: false });
       setDriveConnected(true);
       setStorageTarget('gdrive');
-      void updatePreferences({ driveConnected: true, driveEmail: res.email }).catch(() => undefined);
+      void updatePreferences({
+        driveConnected: true,
+        driveEmail: res.email,
+        driveFolderId: getStoredDriveFolderId(user?.uid),
+      }).catch(() => undefined);
       toast.success(
         'Google Drive connected',
         'Uploads will save to your own 15 GB Drive folder automatically.'

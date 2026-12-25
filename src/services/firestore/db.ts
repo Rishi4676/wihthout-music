@@ -155,11 +155,49 @@ export async function toggleSongFavorite(
   await updateDoc(songDocRef(uid, songId), { isFavorite, updatedAt: Date.now() });
 }
 
+export function sanitizeSongField(value: string, fallback: string, maxLen: number): string {
+  const cleaned = (value || '').trim() || fallback;
+  return cleaned.length > maxLen ? cleaned.slice(0, maxLen).trim() || fallback : cleaned;
+}
+
 export async function createGdriveSong(uid: string, song: Song): Promise<void> {
-  await setDoc(songDocRef(uid, song.songId), {
+  const safeSong: Song = {
     ...song,
+    title: sanitizeSongField(song.title, 'Untitled Track', 200),
+    artist: sanitizeSongField(song.artist, 'Unknown Artist', 200),
+    album: sanitizeSongField(song.album, 'Single', 200),
+    genre: sanitizeSongField(song.genre, 'Other', 80),
+    fileSize: Math.max(1, Math.round(song.fileSize || 0)),
+    duration: Math.max(0, Math.round(song.duration || 0)),
     storageProvider: 'gdrive',
-  });
+  };
+  await setDoc(songDocRef(uid, safeSong.songId), safeSong);
+}
+
+export async function createGdriveSongsBatch(uid: string, songs: Song[]): Promise<number> {
+  if (songs.length === 0) return 0;
+  const CHUNK = 400;
+  let written = 0;
+  for (let i = 0; i < songs.length; i += CHUNK) {
+    const slice = songs.slice(i, i + CHUNK);
+    const batch = writeBatch(getFirebaseDb());
+    for (const song of slice) {
+      const safeSong: Song = {
+        ...song,
+        title: sanitizeSongField(song.title, 'Untitled Track', 200),
+        artist: sanitizeSongField(song.artist, 'Unknown Artist', 200),
+        album: sanitizeSongField(song.album, 'Single', 200),
+        genre: sanitizeSongField(song.genre, 'Other', 80),
+        fileSize: Math.max(1, Math.round(song.fileSize || 0)),
+        duration: Math.max(0, Math.round(song.duration || 0)),
+        storageProvider: 'gdrive',
+      };
+      batch.set(songDocRef(uid, safeSong.songId), safeSong);
+    }
+    await batch.commit();
+    written += slice.length;
+  }
+  return written;
 }
 
 export async function deleteGdriveSongDoc(uid: string, songId: string): Promise<void> {

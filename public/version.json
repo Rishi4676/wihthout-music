@@ -1,15 +1,15 @@
 {
-  "versionCode": 18,
-  "versionName": "1.14.0",
-  "title": "First-Time Drive Picker & Synced Updates!",
+  "versionCode": 19,
+  "versionName": "1.15.0",
+  "title": "Google Drive Sync & 1,000+ Song Reliability!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": false,
   "features": [
-    "First-time Google Drive connect always shows account picker to choose your Drive",
-    "After connecting once, Drive stays linked silently (no repeated logins!)",
-    "Update checker now waits for the finished APK release (no premature update prompts!)",
-    "Instant FCM push alerts when new versions finish building"
+    "New Sync Songs button in Cloud Storage imports missing Google Drive tracks into your library",
+    "Automatic retry & backoff for Google Drive rate limits (429/403/5xx) and 401 refresh on <=5 MB uploads",
+    "Silent Drive token refresh loads song cover art automatically after app restarts",
+    "Metadata length clamping & smooth 60fps paginated Library view for 1,000+ songs"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }

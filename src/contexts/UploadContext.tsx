@@ -470,10 +470,10 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           const now = Date.now();
           const songDoc: Song = {
             songId,
-            title: task.title.trim() || task.file.name,
-            artist: task.artist.trim() || 'Unknown Artist',
-            album: task.album.trim() || 'Single',
-            genre: task.genre.trim() || 'Other',
+            title: (task.title.trim() || task.file.name).slice(0, 200),
+            artist: (task.artist.trim() || 'Unknown Artist').slice(0, 200),
+            album: (task.album.trim() || 'Single').slice(0, 200),
+            genre: (task.genre.trim() || 'Other').slice(0, 80),
             duration: Math.max(0, Math.round(durationSec)),
             fileSize: uploaded.fileSize,
             mimeType: fileToUpload.type || 'audio/mpeg',
@@ -484,7 +484,13 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             updatedAt: now,
             isFavorite: false,
           };
-          await createGdriveSong(user.uid, songDoc);
+          try {
+            await createGdriveSong(user.uid, songDoc);
+          } catch {
+            // Retry Firestore write once so an uploaded Drive file isn't left unindexed
+            await new Promise((r) => window.setTimeout(r, 900));
+            await createGdriveSong(user.uid, songDoc);
+          }
           abortHandles.current.delete(id);
           clearLiveProgress(id);
           patchTaskMeta(id, {

@@ -219,6 +219,48 @@ export function getConnectedDriveEmail(uid?: string | null): string | null {
   return getStoredDriveProfile(uid)?.email ?? memoryToken?.email ?? null;
 }
 
+export function getStoredDriveFolderId(uid?: string | null): string | null {
+  return cachedFolderId ?? getStoredDriveProfile(uid)?.folderId ?? null;
+}
+
+export interface DriveRemoteAudioFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  createdTimeMs: number;
+}
+
+const AUDIO_EXT_RE = /\.(mp3|wav|flac|m4a|aac|ogg|opus)$/i;
+const MAX_UPLOAD_RETRIES = 3;
+const artworkInflight = new Map<string, Promise<string | null>>();
+
+function isRetryableDriveStatus(status: number, bodyText = ''): boolean {
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  if (
+    status === 403 &&
+    /rateLimitExceeded|userRateLimitExceeded|sharingRateLimitExceeded|backendError/i.test(bodyText)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function stripWithoutTimestampSuffix(fileName: string): string {
+  const withoutExt = fileName.replace(/\.[^/.]+$/, '');
+  return withoutExt.replace(/__\d{10,14}$/, '').trim() || withoutExt;
+}
+
+export function extractDriveDisplayName(fileName: string): string {
+  return stripWithoutTimestampSuffix(fileName);
+}
+
 /**
  * Clears ONLY the active in-memory/localStorage OAuth token (used on app Logout or 401),
  * while preserving the user's remembered Drive connection metadata and pending deletes.
@@ -585,156 +627,227 @@ export function uploadFileToGoogleDrive(params: {
     const contentType = params.file.type || 'application/octet-stream';
     const fileName = params.displayName || params.file.name;
 
-    // Fast path: single-request multipart upload for files <= 5 MB (cover art & short tracks)
-    if (params.file.size <= MULTIPART_DIRECT_LIMIT_BYTES) {
-      const metadata = new Blob(
-        [JSON.stringify({ name: fileName, parents: [folderId] })],
-        { type: 'application/json; charset=UTF-8' }
-      );
-      const form = new FormData();
-      form.append('metadata', metadata);
-      form.append('file', params.file);
+    const runAttempt = async (attempt: number): Promise<{ fileId: string; fileSize: number }> => {
+      if (aborted) throw new DOMException('Aborted', 'AbortError');
 
-      return await new Promise<{ fileId: string; fileSize: number }>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        activeXhr = xhr;
-        xhr.open(
-          'POST',
-          'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,size',
-          true
+      // Fast path: single-request multipart upload for files <= 5 MB (cover art & short tracks)
+      if (params.file.size <= MULTIPART_DIRECT_LIMIT_BYTES) {
+        const metadata = new Blob(
+          [JSON.stringify({ name: fileName, parents: [folderId] })],
+          { type: 'application/json; charset=UTF-8' }
         );
-        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        const form = new FormData();
+        form.append('metadata', metadata);
+        form.append('file', params.file);
 
-        let lastEmit = 0;
-        xhr.upload.onprogress = (ev) => {
-          if (ev.lengthComputable) {
-            const now = Date.now();
-            if (now - lastEmit >= 220 || ev.loaded >= ev.total) {
-              lastEmit = now;
-              params.onProgress?.(Math.min(ev.loaded, params.file.size), params.file.size);
+        try {
+          return await new Promise<{ fileId: string; fileSize: number }>((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            activeXhr = xhr;
+            xhr.open(
+              'POST',
+              'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,size',
+              true
+            );
+            xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+
+            let lastEmit = 0;
+            xhr.upload.onprogress = (ev) => {
+              if (ev.lengthComputable) {
+                const now = Date.now();
+                if (now - lastEmit >= 220 || ev.loaded >= ev.total) {
+                  lastEmit = now;
+                  params.onProgress?.(Math.min(ev.loaded, params.file.size), params.file.size);
+                }
+              }
+            };
+
+            xhr.onload = () => {
+              activeXhr = null;
+              if (xhr.status >= 200 && xhr.status < 300) {
+                try {
+                  const body = JSON.parse(xhr.responseText) as { id: string; size?: string };
+                  resolve({ fileId: body.id, fileSize: Number(body.size || params.file.size) });
+                } catch {
+                  reject(new Error('Invalid response received from Google Drive.'));
+                }
+              } else if (xhr.status === 401) {
+                reject(Object.assign(new Error('UNAUTHORIZED'), { status: 401 }));
+              } else if (xhr.status === 403 && /storageQuotaExceeded/i.test(xhr.responseText)) {
+                reject(
+                  new Error(
+                    'Your Google Drive storage is full (15 GB free limit). Free space or upgrade Google One.'
+                  )
+                );
+              } else if (isRetryableDriveStatus(xhr.status, xhr.responseText)) {
+                reject(
+                  Object.assign(new Error(`Google Drive busy (HTTP ${xhr.status}).`), {
+                    retryable: true,
+                    status: xhr.status,
+                  })
+                );
+              } else {
+                reject(new Error(`Google Drive upload failed (HTTP ${xhr.status}).`));
+              }
+            };
+            xhr.onerror = () => {
+              activeXhr = null;
+              reject(
+                Object.assign(new Error('Network error during Google Drive upload.'), {
+                  retryable: true,
+                })
+              );
+            };
+            xhr.onabort = () => {
+              activeXhr = null;
+              reject(new DOMException('Upload canceled', 'AbortError'));
+            };
+            xhr.send(form);
+          });
+        } catch (err) {
+          if (aborted || (err instanceof Error && err.name === 'AbortError')) throw err;
+          const meta = err as { status?: number; retryable?: boolean };
+          if (meta.status === 401 && attempt < MAX_UPLOAD_RETRIES) {
+            const refreshed = await tryGetDriveTokenSilently(true);
+            if (!refreshed) {
+              clearDriveActiveToken();
+              throw new DriveAuthNeededError(
+                'Google Drive session expired. Please reconnect once and retry.'
+              );
             }
+            token = refreshed;
+            return runAttempt(attempt + 1);
           }
-        };
-
-        xhr.onload = () => {
-          activeXhr = null;
-          if (xhr.status >= 200 && xhr.status < 300) {
-            try {
-              const body = JSON.parse(xhr.responseText) as { id: string; size?: string };
-              resolve({ fileId: body.id, fileSize: Number(body.size || params.file.size) });
-            } catch {
-              reject(new Error('Invalid response received from Google Drive.'));
-            }
-          } else if (xhr.status === 401) {
-            clearDriveActiveToken();
-            reject(new DriveAuthNeededError('Google Drive session expired. Please reconnect once and retry.'));
-          } else if (xhr.status === 403 && /storageQuotaExceeded/i.test(xhr.responseText)) {
-            reject(new Error('Your Google Drive storage is full (15 GB free limit). Free space or upgrade Google One.'));
-          } else {
-            reject(new Error(`Google Drive upload failed (HTTP ${xhr.status}).`));
+          if (meta.retryable && attempt < MAX_UPLOAD_RETRIES) {
+            await sleep(800 * Math.pow(2, attempt) + Math.floor(Math.random() * 400));
+            return runAttempt(attempt + 1);
           }
-        };
-        xhr.onerror = () => {
-          activeXhr = null;
-          reject(new Error('Network error during Google Drive upload.'));
-        };
-        xhr.onabort = () => {
-          activeXhr = null;
-          reject(new DOMException('Upload canceled', 'AbortError'));
-        };
-        xhr.send(form);
-      });
-    }
-
-    // Resumable upload for large files (> 5 MB)
-    const initRequest = (bearer: string) =>
-      fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${bearer}`,
-          'Content-Type': 'application/json; charset=UTF-8',
-          'X-Upload-Content-Type': contentType,
-          'X-Upload-Content-Length': String(params.file.size),
-        },
-        body: JSON.stringify({
-          name: fileName,
-          parents: [folderId],
-        }),
-      });
-
-    let initRes = await initRequest(token);
-    if (initRes.status === 401) {
-      const refreshed = await tryGetDriveTokenSilently(true);
-      if (refreshed) {
-        token = refreshed;
-        initRes = await initRequest(token);
+          throw err;
+        }
       }
-    }
 
-    if (initRes.status === 401) {
-      clearDriveActiveToken();
-      throw new DriveAuthNeededError('Google Drive permission expired. Please reconnect Google Drive and retry.');
-    }
-    if (!initRes.ok) {
-      const txt = await initRes.text().catch(() => '');
-      throw new Error(`Google Drive upload init failed (HTTP ${initRes.status}). ${txt}`);
-    }
+      // Resumable upload for large files (> 5 MB)
+      const initRequest = (bearer: string) =>
+        fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            'Content-Type': 'application/json; charset=UTF-8',
+            'X-Upload-Content-Type': contentType,
+            'X-Upload-Content-Length': String(params.file.size),
+          },
+          body: JSON.stringify({
+            name: fileName,
+            parents: [folderId],
+          }),
+        });
 
-    const uploadUrl = initRes.headers.get('Location');
-    if (!uploadUrl) {
-      throw new Error('Google Drive did not return a resumable upload session URL.');
-    }
-
-    if (aborted) throw new DOMException('Aborted', 'AbortError');
-
-    return await new Promise<{ fileId: string; fileSize: number }>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      activeXhr = xhr;
-      xhr.open('PUT', uploadUrl, true);
-      xhr.setRequestHeader('Content-Type', contentType);
-
-      let lastEmit = 0;
-      xhr.upload.onprogress = (ev) => {
-        if (ev.lengthComputable) {
-          const now = Date.now();
-          if (now - lastEmit >= 220 || ev.loaded >= ev.total) {
-            lastEmit = now;
-            params.onProgress?.(ev.loaded, ev.total);
-          }
+      let initRes = await initRequest(token);
+      if (initRes.status === 401) {
+        const refreshed = await tryGetDriveTokenSilently(true);
+        if (refreshed) {
+          token = refreshed;
+          initRes = await initRequest(token);
         }
-      };
+      }
 
-      xhr.onload = () => {
-        activeXhr = null;
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            const body = JSON.parse(xhr.responseText) as { id: string; size?: string };
-            resolve({
-              fileId: body.id,
-              fileSize: Number(body.size || params.file.size),
-            });
-          } catch {
-            reject(new Error('Invalid response received from Google Drive.'));
-          }
-        } else if (xhr.status === 403 && /storageQuotaExceeded/i.test(xhr.responseText)) {
-          reject(new Error('Your Google Drive storage is full (15 GB free limit). Free space or upgrade Google One.'));
-        } else {
-          reject(new Error(`Google Drive upload failed (HTTP ${xhr.status}).`));
+      if (initRes.status === 401) {
+        clearDriveActiveToken();
+        throw new DriveAuthNeededError(
+          'Google Drive permission expired. Please reconnect Google Drive and retry.'
+        );
+      }
+      if (!initRes.ok) {
+        const txt = await initRes.text().catch(() => '');
+        if (isRetryableDriveStatus(initRes.status, txt) && attempt < MAX_UPLOAD_RETRIES) {
+          await sleep(900 * Math.pow(2, attempt) + Math.floor(Math.random() * 400));
+          return runAttempt(attempt + 1);
         }
-      };
+        throw new Error(`Google Drive upload init failed (HTTP ${initRes.status}). ${txt}`);
+      }
 
-      xhr.onerror = () => {
-        activeXhr = null;
-        reject(new Error('Network error during Google Drive upload.'));
-      };
+      const uploadUrl = initRes.headers.get('Location');
+      if (!uploadUrl) {
+        throw new Error('Google Drive did not return a resumable upload session URL.');
+      }
 
-      xhr.onabort = () => {
-        activeXhr = null;
-        reject(new DOMException('Upload canceled', 'AbortError'));
-      };
+      if (aborted) throw new DOMException('Aborted', 'AbortError');
 
-      xhr.send(params.file);
-    });
+      try {
+        return await new Promise<{ fileId: string; fileSize: number }>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          activeXhr = xhr;
+          xhr.open('PUT', uploadUrl, true);
+          xhr.setRequestHeader('Content-Type', contentType);
+
+          let lastEmit = 0;
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable) {
+              const now = Date.now();
+              if (now - lastEmit >= 220 || ev.loaded >= ev.total) {
+                lastEmit = now;
+                params.onProgress?.(ev.loaded, ev.total);
+              }
+            }
+          };
+
+          xhr.onload = () => {
+            activeXhr = null;
+            if (xhr.status >= 200 && xhr.status < 300) {
+              try {
+                const body = JSON.parse(xhr.responseText) as { id: string; size?: string };
+                resolve({
+                  fileId: body.id,
+                  fileSize: Number(body.size || params.file.size),
+                });
+              } catch {
+                reject(new Error('Invalid response received from Google Drive.'));
+              }
+            } else if (xhr.status === 403 && /storageQuotaExceeded/i.test(xhr.responseText)) {
+              reject(
+                new Error(
+                  'Your Google Drive storage is full (15 GB free limit). Free space or upgrade Google One.'
+                )
+              );
+            } else if (isRetryableDriveStatus(xhr.status, xhr.responseText)) {
+              reject(
+                Object.assign(new Error(`Google Drive busy (HTTP ${xhr.status}).`), {
+                  retryable: true,
+                })
+              );
+            } else {
+              reject(new Error(`Google Drive upload failed (HTTP ${xhr.status}).`));
+            }
+          };
+
+          xhr.onerror = () => {
+            activeXhr = null;
+            reject(
+              Object.assign(new Error('Network error during Google Drive upload.'), {
+                retryable: true,
+              })
+            );
+          };
+
+          xhr.onabort = () => {
+            activeXhr = null;
+            reject(new DOMException('Upload canceled', 'AbortError'));
+          };
+
+          xhr.send(params.file);
+        });
+      } catch (err) {
+        if (aborted || (err instanceof Error && err.name === 'AbortError')) throw err;
+        const meta = err as { retryable?: boolean };
+        if (meta.retryable && attempt < MAX_UPLOAD_RETRIES) {
+          await sleep(1000 * Math.pow(2, attempt) + Math.floor(Math.random() * 400));
+          return runAttempt(attempt + 1);
+        }
+        throw err;
+      }
+    };
+
+    return runAttempt(0);
   })();
 
   return { promise, abort };
@@ -832,22 +945,132 @@ export async function fetchDriveArtworkBlobUrl(objectKeyOrId: string): Promise<s
   const cached = blobArtworkCache.get(fileId);
   if (cached) return cached;
 
-  // Never trigger an interactive login popup just to render cover art
-  const token = getDriveAccessToken();
-  if (!token) return null;
-  try {
-    const res = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
-      { headers: { Authorization: `Bearer ${token}` } }
-    );
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    blobArtworkCache.set(fileId, url);
-    return url;
-  } catch {
-    return null;
-  }
+  const inflight = artworkInflight.get(fileId);
+  if (inflight) return inflight;
+
+  const run = (async () => {
+    // Use silent refresh so Drive cover art loads automatically after app restarts (never pops UI)
+    let token = await tryGetDriveTokenSilently(false);
+    if (!token) return null;
+    try {
+      let res = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (res.status === 401) {
+        const refreshed = await tryGetDriveTokenSilently(true);
+        if (!refreshed) return null;
+        token = refreshed;
+        res = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+      }
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      blobArtworkCache.set(fileId, url);
+      return url;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    artworkInflight.delete(fileId);
+  });
+
+  artworkInflight.set(fileId, run);
+  return run;
+}
+
+/**
+ * Lists all audio files stored inside the user's "WITHOUT Music" Drive folder
+ * (paginated across all pages, supports 1,000+ songs cleanly).
+ */
+export async function listDriveMusicFiles(options?: {
+  allowInteractive?: boolean;
+}): Promise<{ folderId: string; files: DriveRemoteAudioFile[] }> {
+  let token = await ensureDriveToken({ allowInteractive: options?.allowInteractive ?? true });
+  const folderId = await ensureWithoutFolder(token);
+  const allFiles: DriveRemoteAudioFile[] = [];
+  let pageToken = '';
+
+  const query = `'${folderId}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'`;
+
+  do {
+    const params = new URLSearchParams({
+      q: query,
+      fields: 'nextPageToken,files(id,name,mimeType,size,createdTime)',
+      pageSize: '1000',
+      orderBy: 'name',
+    });
+    if (pageToken) params.set('pageToken', pageToken);
+
+    let res = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    if (res.status === 401) {
+      const refreshed = await tryGetDriveTokenSilently(true);
+      if (!refreshed) {
+        clearDriveActiveToken();
+        throw new DriveAuthNeededError('Google Drive session expired. Please reconnect once.');
+      }
+      token = refreshed;
+      res = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    }
+
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(`Could not list Google Drive songs (HTTP ${res.status}). ${detail}`);
+    }
+
+    const data = (await res.json()) as {
+      nextPageToken?: string;
+      files?: Array<{ id: string; name?: string; mimeType?: string; size?: string; createdTime?: string }>;
+    };
+
+    for (const f of data.files || []) {
+      const name = f.name || '';
+      const mimeType = (f.mimeType || '').toLowerCase();
+      const size = Number(f.size || 0);
+      const isAudio =
+        mimeType.startsWith('audio/') ||
+        mimeType === 'application/ogg' ||
+        AUDIO_EXT_RE.test(name);
+      if (!f.id || !isAudio || size <= 0) continue;
+
+      const resolvedMime =
+        mimeType.startsWith('audio/')
+          ? mimeType
+          : name.toLowerCase().endsWith('.opus')
+            ? 'audio/opus'
+            : name.toLowerCase().endsWith('.ogg')
+              ? 'audio/ogg'
+              : name.toLowerCase().endsWith('.flac')
+                ? 'audio/flac'
+                : name.toLowerCase().endsWith('.wav')
+                  ? 'audio/wav'
+                  : name.toLowerCase().endsWith('.m4a')
+                    ? 'audio/x-m4a'
+                    : name.toLowerCase().endsWith('.aac')
+                      ? 'audio/aac'
+                      : 'audio/mpeg';
+
+      allFiles.push({
+        id: f.id,
+        name,
+        mimeType: resolvedMime,
+        size,
+        createdTimeMs: f.createdTime ? Date.parse(f.createdTime) || Date.now() : Date.now(),
+      });
+    }
+
+    pageToken = data.nextPageToken || '';
+  } while (pageToken);
+
+  return { folderId, files: allFiles };
 }
 
 export function getDriveMediaUrl(objectKeyOrId: string): string {

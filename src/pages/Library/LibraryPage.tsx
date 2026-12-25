@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Grid2X2,
@@ -32,6 +32,8 @@ interface LibraryPageProps {
   mode?: 'library' | 'songs' | 'search';
 }
 
+const LIBRARY_PAGE_SIZE = 60;
+
 export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
   const { user, getIdToken } = useAuth();
   const { songs, genres, history, loading, removeSongOptimistically, restoreSong } = useLibrary();
@@ -48,6 +50,11 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(LIBRARY_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleLimit(LIBRARY_PAGE_SIZE);
+  }, [queryText, selectedGenre, sortBy, mode]);
 
   const historyMap = useMemo(() => {
     const m = new Map<string, number>();
@@ -82,6 +89,12 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
       }
     });
   }, [songs, queryText, selectedGenre, sortBy, historyMap]);
+
+  const visibleSongs = useMemo(
+    () => filteredSongs.slice(0, visibleLimit),
+    [filteredSongs, visibleLimit]
+  );
+  const remainingSongsCount = Math.max(0, filteredSongs.length - visibleSongs.length);
 
   const handleFavorite = async (song: Song) => {
     if (!user) return;
@@ -316,33 +329,55 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
           }
         />
       ) : view === 'grid' ? (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-          {filteredSongs.map((song) => (
-            <SongCard
-              key={song.songId}
-              song={song}
-              queueContext={filteredSongs}
-              onFavorite={handleFavorite}
-            />
-          ))}
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+            {visibleSongs.map((song) => (
+              <SongCard
+                key={song.songId}
+                song={song}
+                queueContext={filteredSongs}
+                onFavorite={handleFavorite}
+              />
+            ))}
+          </div>
+          {remainingSongsCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setVisibleLimit((prev) => prev + LIBRARY_PAGE_SIZE)}
+              className="btn-secondary w-full py-2.5 text-xs"
+            >
+              Show {Math.min(LIBRARY_PAGE_SIZE, remainingSongsCount)} More ({remainingSongsCount} remaining)
+            </button>
+          )}
         </div>
       ) : (
-        <div className="space-y-1 rounded-2xl border border-white/[0.06] bg-charcoal/50 p-2">
-          {filteredSongs.map((song, idx) => (
-            <SongRow
-              key={song.songId}
-              song={song}
-              index={idx}
-              queueContext={filteredSongs}
-              showSize={mode === 'songs'}
-              onFavorite={handleFavorite}
-              onEdit={setEditingSong}
-              onAddToPlaylist={setPlaylistSong}
-              onDelete={requestDelete}
-              selected={selectedIds.has(song.songId)}
-              onToggleSelect={mode === 'songs' ? toggleSelect : undefined}
-            />
-          ))}
+        <div className="space-y-3">
+          <div className="space-y-1 rounded-2xl border border-white/[0.06] bg-charcoal/50 p-2">
+            {visibleSongs.map((song, idx) => (
+              <SongRow
+                key={song.songId}
+                song={song}
+                index={idx}
+                queueContext={filteredSongs}
+                showSize={mode === 'songs'}
+                onFavorite={handleFavorite}
+                onEdit={setEditingSong}
+                onAddToPlaylist={setPlaylistSong}
+                onDelete={requestDelete}
+                selected={selectedIds.has(song.songId)}
+                onToggleSelect={mode === 'songs' ? toggleSelect : undefined}
+              />
+            ))}
+          </div>
+          {remainingSongsCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setVisibleLimit((prev) => prev + LIBRARY_PAGE_SIZE)}
+              className="btn-secondary w-full py-2.5 text-xs"
+            >
+              Show {Math.min(LIBRARY_PAGE_SIZE, remainingSongsCount)} More ({remainingSongsCount} remaining)
+            </button>
+          )}
         </div>
       )}
 

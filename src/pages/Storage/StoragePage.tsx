@@ -22,12 +22,14 @@ import {
   deleteFileFromGoogleDrive,
   fetchDriveStorageQuota,
   getConnectedDriveEmail,
+  getStoredDriveFolderId,
   isDriveConnected,
   isGdriveKey,
   onDriveStateChange,
   tryGetDriveTokenSilently,
   type DriveQuotaInfo,
 } from '@/services/storage/googleDriveService';
+import { syncDriveSongsToLibrary } from '@/services/storage/driveSync';
 import { deleteGdriveSongDoc } from '@/services/firestore/db';
 import { invalidateStreamUrl } from '@/services/music/streamUrlCache';
 import { ConfirmModal } from '@/components/common/ConfirmModal';
@@ -52,6 +54,7 @@ export function StoragePage() {
   const [driveEmail, setDriveEmail] = useState<string | null>(() => getConnectedDriveEmail(user?.uid));
   const [driveQuota, setDriveQuota] = useState<DriveQuotaInfo | null>(null);
   const [driveBusy, setDriveBusy] = useState(false);
+  const [driveSyncing, setDriveSyncing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -124,7 +127,11 @@ export function StoragePage() {
       setDriveConnected(true);
       setDriveEmail(res.email);
       // Persist permanently to Firestore user preferences so it's remembered on every device
-      void updatePreferences({ driveConnected: true, driveEmail: res.email }).catch(() => undefined);
+      void updatePreferences({
+        driveConnected: true,
+        driveEmail: res.email,
+        driveFolderId: getStoredDriveFolderId(user?.uid),
+      }).catch(() => undefined);
       const q = await fetchDriveStorageQuota().catch(() => null);
       if (q) setDriveQuota(q);
       toast.success('Google Drive connected', 'Your personal 15 GB Drive stays linked automatically.');
@@ -132,6 +139,43 @@ export function StoragePage() {
       toast.error('Google Drive failed', err instanceof Error ? err.message : undefined);
     } finally {
       setDriveBusy(false);
+    }
+  };
+
+  const handleSyncDriveSongs = async () => {
+    if (!user) return;
+    setDriveSyncing(true);
+    try {
+      const result = await syncDriveSongsToLibrary({
+        uid: user.uid,
+        existingSongs: songs,
+        allowInteractive: true,
+      });
+      void updatePreferences({
+        driveConnected: true,
+        driveEmail: getConnectedDriveEmail(user.uid),
+        driveFolderId: result.folderId,
+      }).catch(() => undefined);
+      if (result.imported > 0) {
+        toast.success(
+          `Synced ${result.imported} missing song${result.imported === 1 ? '' : 's'}!`,
+          `Scanned ${result.scanned} Drive audio files (${result.alreadySynced} already in library).`
+        );
+      } else if (result.scanned > 0) {
+        toast.info(
+          'Library already up to date',
+          `All ${result.scanned} songs in your WITHOUT Music Drive folder are synced.`
+        );
+      } else {
+        toast.info(
+          'No app-uploaded files found',
+          'Google Drive only exposes files uploaded through WITHOUT. Re-upload any missing tracks via Upload.'
+        );
+      }
+    } catch (err) {
+      toast.error('Drive sync failed', err instanceof Error ? err.message : undefined);
+    } finally {
+      setDriveSyncing(false);
     }
   };
 
@@ -305,6 +349,19 @@ export function StoragePage() {
           <div className="flex flex-wrap items-center gap-2">
             {driveConnected ? (
               <>
+                <button
+                  type="button"
+                  onClick={() => void handleSyncDriveSongs()}
+                  disabled={driveSyncing || driveBusy}
+                  className="btn-primary py-2 text-xs"
+                >
+                  {driveSyncing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  Sync Songs
+                </button>
                 <button
                   type="button"
                   onClick={() => void loadDriveQuota(true)}
