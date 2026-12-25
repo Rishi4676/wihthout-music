@@ -510,22 +510,33 @@ export default {
           throw new HttpError(404, 'Song not found in your library.', 'SONG_NOT_FOUND');
         }
 
+        // Parallelize deletes for fast response (no full-bucket scan blocking every delete)
+        const deleteTasks: Array<Promise<unknown>> = [];
+        const removedSize =
+          typeof song.fileSize === 'number' && song.fileSize > 0 ? song.fileSize : 0;
+
         if (typeof song.r2ObjectKey === 'string') {
           assertObjectKeyOwnership(user.uid, song.r2ObjectKey);
-          await deleteObject(env, song.r2ObjectKey);
+          deleteTasks.push(deleteObject(env, song.r2ObjectKey));
         }
         if (typeof song.artworkObjectKey === 'string' && song.artworkObjectKey) {
           assertObjectKeyOwnership(user.uid, song.artworkObjectKey);
-          await deleteObject(env, song.artworkObjectKey).catch(() => undefined);
+          deleteTasks.push(deleteObject(env, song.artworkObjectKey).catch(() => undefined));
         }
+        deleteTasks.push(deleteSongDocument(env, user.uid, songId));
 
-        await deleteSongDocument(env, user.uid, songId);
+        await Promise.allSettled(deleteTasks);
         songKeyCache.delete(`${user.uid}:${songId}`);
 
-        const usage = await computeUserStorageUsage(env, user.uid);
-        await updateUserStorageUsed(env, user.uid, usage.totalBytes);
+        const profile = await getUserDocument(env, user.uid);
+        const currentUsed =
+          typeof profile?.storageUsed === 'number' && profile.storageUsed > 0
+            ? profile.storageUsed
+            : 0;
+        const nextUsed = Math.max(0, currentUsed - removedSize);
+        await updateUserStorageUsed(env, user.uid, nextUsed).catch(() => undefined);
 
-        return jsonResponse({ ok: true, songId, storageUsed: usage.totalBytes }, 200, cors);
+        return jsonResponse({ ok: true, songId, storageUsed: nextUsed }, 200, cors);
       }
 
       // 10. GET /v1/storage/summary

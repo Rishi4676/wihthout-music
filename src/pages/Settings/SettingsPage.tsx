@@ -21,6 +21,12 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useLibrary } from '@/contexts/LibraryContext';
 import { usePlayer } from '@/contexts/PlayerContext';
 import { useToast } from '@/contexts/ToastContext';
+import {
+  areRemindersEnabled,
+  predictPeakListeningHour,
+  setRemindersEnabled,
+  syncDailyMusicReminders,
+} from '@/services/notifications/musicReminders';
 import { checkWorkerHealth } from '@/services/storage/apiClient';
 import { useDeleteSong } from '@/hooks/useDeleteSong';
 import { API_BASE_URL } from '@/utils/constants';
@@ -37,7 +43,7 @@ export function SettingsPage() {
     updatePreferences,
     logout,
   } = useAuth();
-  const { songs } = useLibrary();
+  const { songs, history } = useLibrary();
   const { enginePlatform, isPlaying, togglePlay } = usePlayer();
   const toast = useToast();
   const { requestDelete, deleteModal } = useDeleteSong();
@@ -55,6 +61,8 @@ export function SettingsPage() {
       return false;
     }
   });
+  const [dailyReminders, setDailyReminders] = useState(() => areRemindersEnabled());
+  const peakHour = useMemo(() => predictPeakListeningHour(history), [history]);
   const [sleepOpen, setSleepOpen] = useState(false);
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [dupOpen, setDupOpen] = useState(false);
@@ -102,6 +110,21 @@ export function SettingsPage() {
       localStorage.setItem('without_remember_last_tab', String(checked));
     } catch {
       // Ignore storage errors
+    }
+  };
+
+  const toggleDailyReminders = async (checked: boolean) => {
+    setDailyReminders(checked);
+    setRemindersEnabled(checked);
+    const ok = await syncDailyMusicReminders(history, checked);
+    if (checked) {
+      if (ok) {
+        toast.success('Daily music reminders ON', 'Morning, afternoon, evening, and night vibes scheduled.');
+      } else {
+        toast.info('Reminders enabled', 'Allow notifications in your device settings to receive daily music alerts.');
+      }
+    } else {
+      toast.info('Daily reminders turned off');
     }
   };
 
@@ -222,6 +245,22 @@ export function SettingsPage() {
             type="checkbox"
             checked={rememberLastTab}
             onChange={(e) => toggleRememberTab(e.target.checked)}
+            className="h-4 w-4 accent-violet-500"
+          />
+        </label>
+
+        <label className="flex items-center justify-between gap-4 rounded-2xl border border-white/[0.05] bg-obsidian px-4 py-3 cursor-pointer">
+          <div>
+            <p className="text-sm font-medium text-white">Daily music mood reminders</p>
+            <p className="text-xs text-zinc-500">
+              Morning, afternoon, evening &amp; night vibes
+              {peakHour !== null ? ` · Predicted peak hour: ${peakHour}:00` : ' · Adapts as you listen'}
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={dailyReminders}
+            onChange={(e) => void toggleDailyReminders(e.target.checked)}
             className="h-4 w-4 accent-violet-500"
           />
         </label>

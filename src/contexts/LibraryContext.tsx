@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   subscribeAlbums,
   subscribeHistory,
@@ -8,6 +8,7 @@ import {
 import { useAuth } from './AuthContext';
 import { clearArtworkUrlCache } from '@/services/storage/artworkCache';
 import { clearStreamUrlCache, prefetchStreamUrls } from '@/services/music/streamUrlCache';
+import { syncDailyMusicReminders } from '@/services/notifications/musicReminders';
 import type { Album, HistoryEntry, Playlist, Song } from '@/types';
 
 interface LibraryContextValue {
@@ -21,6 +22,8 @@ interface LibraryContextValue {
   favoriteSongs: Song[];
   genres: string[];
   recentlyPlayedSongs: Array<{ song: Song; entry: HistoryEntry }>;
+  removeSongOptimistically: (songId: string) => void;
+  restoreSong: (song: Song) => void;
 }
 
 const LibraryContext = createContext<LibraryContextValue | null>(null);
@@ -88,7 +91,14 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
-    const unsubHistory = subscribeHistory(user.uid, setHistory, (err) => console.warn('History error:', err));
+    const unsubHistory = subscribeHistory(
+      user.uid,
+      (data) => {
+        setHistory(data);
+        void syncDailyMusicReminders(data, false);
+      },
+      (err) => console.warn('History error:', err)
+    );
 
     return () => {
       unsubSongs();
@@ -123,6 +133,17 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       .filter((x): x is { song: Song; entry: HistoryEntry } => x !== null);
   }, [history, songMap]);
 
+  const removeSongOptimistically = useCallback((songId: string) => {
+    setSongs((prev) => prev.filter((s) => s.songId !== songId));
+  }, []);
+
+  const restoreSong = useCallback((song: Song) => {
+    setSongs((prev) => {
+      if (prev.some((s) => s.songId === song.songId)) return prev;
+      return [song, ...prev].sort((a, b) => b.uploadedAt - a.uploadedAt);
+    });
+  }, []);
+
   return (
     <LibraryContext.Provider
       value={{
@@ -136,6 +157,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         favoriteSongs,
         genres,
         recentlyPlayedSongs,
+        removeSongOptimistically,
+        restoreSong,
       }}
     >
       {children}

@@ -6,6 +6,7 @@ import { UploadProvider } from '@/contexts/UploadContext';
 import { PlayerProvider } from '@/contexts/PlayerContext';
 import { ProtectedRoute } from '@/components/common/ProtectedRoute';
 import { MaintenanceGate } from '@/components/common/MaintenanceGate';
+import { NetworkBanner } from '@/components/common/NetworkBanner';
 import { UpdateChecker } from '@/components/common/UpdateChecker';
 import { DownloadPage } from '@/pages/Download/DownloadPage';
 import { AppShell } from '@/components/layout/AppShell';
@@ -35,6 +36,7 @@ export function App() {
           <LibraryProvider>
             <UploadProvider>
               <PlayerProvider>
+                <NetworkBanner />
                 <MaintenanceGate>
                 <UpdateChecker />
                 <Routes>
