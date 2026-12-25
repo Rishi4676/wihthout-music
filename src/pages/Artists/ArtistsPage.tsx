@@ -31,6 +31,7 @@ export function ArtistsPage() {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [editingSong, setEditingSong] = useState<Song | null>(null);
   const [playlistSong, setPlaylistSong] = useState<Song | null>(null);
+  const [visibleLimit, setVisibleLimit] = useState(60);
 
   const grouped = useMemo<GroupedArtist[]>(() => {
     const map = new Map<string, GroupedArtist>();
@@ -71,7 +72,7 @@ export function ArtistsPage() {
   if (active) {
     return (
       <div className="space-y-5">
-        <button type="button" onClick={() => setActiveKey(null)} className="btn-ghost -ml-2">
+        <button type="button" onClick={() => { setActiveKey(null); setVisibleLimit(60); }} className="btn-ghost -ml-2">
           <ArrowLeft className="h-4 w-4" />
           Back to Artists
         </button>
@@ -116,19 +117,30 @@ export function ArtistsPage() {
           </div>
         </div>
 
-        <div className="space-y-1 rounded-2xl border border-white/[0.06] bg-charcoal/50 p-2">
-          {active.songs.map((song, idx) => (
-            <SongRow
-              key={song.songId}
-              song={song}
-              index={idx}
-              queueContext={active.songs}
-              onFavorite={handleFavorite}
-              onEdit={setEditingSong}
-              onAddToPlaylist={setPlaylistSong}
-              onDelete={requestDelete}
-            />
-          ))}
+        <div className="space-y-3">
+          <div className="space-y-1 rounded-2xl border border-white/[0.06] bg-charcoal/50 p-2">
+            {active.songs.slice(0, visibleLimit).map((song, idx) => (
+              <SongRow
+                key={song.songId}
+                song={song}
+                index={idx}
+                queueContext={active.songs}
+                onFavorite={handleFavorite}
+                onEdit={setEditingSong}
+                onAddToPlaylist={setPlaylistSong}
+                onDelete={requestDelete}
+              />
+            ))}
+          </div>
+          {active.songs.length > visibleLimit && (
+            <button
+              type="button"
+              onClick={() => setVisibleLimit((prev) => prev + 60)}
+              className="btn-secondary w-full py-2.5 text-xs"
+            >
+              Show {Math.min(60, active.songs.length - visibleLimit)} More ({active.songs.length - visibleLimit} remaining)
+            </button>
+          )}
         </div>
 
         <EditSongModal song={editingSong} onClose={() => setEditingSong(null)} />

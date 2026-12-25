@@ -240,7 +240,28 @@ export interface DriveRemoteAudioFile {
 
 const AUDIO_EXT_RE = /\.(mp3|wav|flac|m4a|aac|ogg|opus)$/i;
 const MAX_UPLOAD_RETRIES = 3;
+const MAX_CONCURRENT_ARTWORK = 3;
+const MAX_ARTWORK_CACHE_ENTRIES = 120;
 const artworkInflight = new Map<string, Promise<string | null>>();
+let activeArtworkRequests = 0;
+const artworkWaitQueue: Array<() => void> = [];
+
+function runWithArtworkSlot<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      activeArtworkRequests += 1;
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          activeArtworkRequests -= 1;
+          const next = artworkWaitQueue.shift();
+          if (next) next();
+        });
+    };
+    if (activeArtworkRequests < MAX_CONCURRENT_ARTWORK) start();
+    else artworkWaitQueue.push(start);
+  });
+}
 
 function isRetryableDriveStatus(status: number, bodyText = ''): boolean {
   if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
@@ -962,33 +983,50 @@ export async function fetchDriveArtworkBlobUrl(objectKeyOrId: string): Promise<s
   const inflight = artworkInflight.get(fileId);
   if (inflight) return inflight;
 
-  const run = (async () => {
+  const run = runWithArtworkSlot(async () => {
     // Use silent refresh so Drive cover art loads automatically after app restarts (never pops UI)
     let token = await tryGetDriveTokenSilently(false);
     if (!token) return null;
     try {
-      let res = await fetch(
-        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      if (res.status === 401) {
-        const refreshed = await tryGetDriveTokenSilently(true);
-        if (!refreshed) return null;
-        token = refreshed;
-        res = await fetch(
+      for (let attempt = 0; attempt <= 2; attempt += 1) {
+        let res = await fetch(
           `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
           { headers: { Authorization: `Bearer ${token}` } }
         );
+        if (res.status === 401) {
+          const refreshed = await tryGetDriveTokenSilently(true);
+          if (!refreshed) return null;
+          token = refreshed;
+          res = await fetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+        }
+        if (res.ok) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          if (blobArtworkCache.size >= MAX_ARTWORK_CACHE_ENTRIES) {
+            const oldestKey = blobArtworkCache.keys().next().value;
+            if (oldestKey) {
+              const oldestUrl = blobArtworkCache.get(oldestKey);
+              if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+              blobArtworkCache.delete(oldestKey);
+            }
+          }
+          blobArtworkCache.set(fileId, url);
+          return url;
+        }
+        if (isRetryableDriveStatus(res.status) && attempt < 2) {
+          await sleep(500 * Math.pow(2, attempt));
+          continue;
+        }
+        return null;
       }
-      if (!res.ok) return null;
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      blobArtworkCache.set(fileId, url);
-      return url;
+      return null;
     } catch {
       return null;
     }
-  })().finally(() => {
+  }).finally(() => {
     artworkInflight.delete(fileId);
   });
 

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { CloudAudioEngine } from '@/services/music/audioEngine';
 import {
   clearStreamUrlCache,
@@ -46,6 +46,11 @@ function loadPrefs(): StoredPrefs {
   }
 }
 
+interface PlaybackTimeContextValue {
+  currentTime: number;
+  duration: number;
+}
+
 interface PlayerContextValue {
   currentSong: Song | null;
   currentArtworkUrl: string | null;
@@ -54,8 +59,6 @@ interface PlayerContextValue {
   isPlaying: boolean;
   isBuffering: boolean;
   isRefreshingUrl: boolean;
-  currentTime: number;
-  duration: number;
   volume: number;
   muted: boolean;
   shuffle: boolean;
@@ -81,6 +84,7 @@ interface PlayerContextValue {
   stopPlayback: () => void;
 }
 
+const PlaybackTimeContext = createContext<PlaybackTimeContextValue>({ currentTime: 0, duration: 0 });
 const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
@@ -113,6 +117,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const shuffleRef = useRef(shuffle);
   const repeatModeRef = useRef(repeatMode);
   const currentTimeRef = useRef(0);
+  const durationRef = useRef(0);
+  const lastUiTickRef = useRef(-1);
   const isPlayingRef = useRef(false);
   const volumeRef = useRef(volume);
   const mutedRef = useRef(muted);
@@ -135,6 +141,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   shuffleRef.current = shuffle;
   repeatModeRef.current = repeatMode;
   currentTimeRef.current = currentTime;
+  durationRef.current = duration;
   isPlayingRef.current = isPlaying;
   volumeRef.current = volume;
   mutedRef.current = muted;
@@ -250,13 +257,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       onPlayStateChange: (playing) => setIsPlaying(playing),
       onBufferingChange: (buffering) => setIsBuffering(buffering),
       onTimeUpdate: (time, dur) => {
-        setCurrentTime(time);
-        if (dur > 0) setDuration(dur);
+        currentTimeRef.current = time;
+        const quantized = Math.floor(time * 2) / 2;
+        if (quantized !== lastUiTickRef.current) {
+          lastUiTickRef.current = quantized;
+          setCurrentTime(time);
+        }
+        if (dur > 0 && Math.abs(dur - durationRef.current) >= 0.5) {
+          durationRef.current = dur;
+          setDuration(dur);
+        }
 
-        // Save history position every 15 seconds while playing (Firestore Spark write-friendly)
+        // Save history position every 25 seconds while playing (Firestore traffic-friendly)
         const song = currentSongRef.current;
         const activeUser = userRef.current;
-        if (activeUser && song && time > 3 && Date.now() - lastHistoryWriteRef.current > 15_000) {
+        if (activeUser && song && time > 3 && Date.now() - lastHistoryWriteRef.current > 25_000) {
           lastHistoryWriteRef.current = Date.now();
           void recordPlaybackHistory(activeUser.uid, song.songId, time, false).catch(() => undefined);
           if (song.duration === 0 && dur > 1) {
@@ -344,7 +359,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setCurrentSong(song);
       // Immediately clear previous track's cover art & silence previous audio (0 ms perceived latency!)
       setCurrentArtworkUrl(null);
+      lastUiTickRef.current = -1;
       setCurrentTime(startPositionSec);
+      durationRef.current = song.duration || 0;
       setDuration(song.duration || 0);
       void engineRef.current.pause();
 
@@ -541,6 +558,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   playPreviousRef.current = playPrevious;
 
   const seek = useCallback(async (seconds: number) => {
+    currentTimeRef.current = seconds;
+    lastUiTickRef.current = Math.floor(seconds * 2) / 2;
     setCurrentTime(seconds);
     await engineRef.current?.seek(seconds);
   }, []);
@@ -600,46 +619,85 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setExpanded(false);
   }, []);
 
+  const timeValue = useMemo<PlaybackTimeContextValue>(
+    () => ({ currentTime, duration }),
+    [currentTime, duration]
+  );
+
+  const playerValue = useMemo<PlayerContextValue>(
+    () => ({
+      currentSong,
+      currentArtworkUrl,
+      queue,
+      queueIndex,
+      isPlaying,
+      isBuffering,
+      isRefreshingUrl,
+      volume,
+      muted,
+      shuffle,
+      repeatMode,
+      error,
+      enginePlatform,
+      isExpanded,
+      isQueueOpen,
+      playSong,
+      togglePlay,
+      playNext,
+      playPrevious,
+      seek,
+      setVolume,
+      toggleMute,
+      toggleShuffle,
+      cycleRepeatMode,
+      addToQueue,
+      removeFromQueue,
+      clearQueue,
+      setExpanded,
+      setQueueOpen,
+      stopPlayback,
+    }),
+    [
+      currentSong,
+      currentArtworkUrl,
+      queue,
+      queueIndex,
+      isPlaying,
+      isBuffering,
+      isRefreshingUrl,
+      volume,
+      muted,
+      shuffle,
+      repeatMode,
+      error,
+      enginePlatform,
+      isExpanded,
+      isQueueOpen,
+      playSong,
+      togglePlay,
+      playNext,
+      playPrevious,
+      seek,
+      setVolume,
+      toggleMute,
+      toggleShuffle,
+      cycleRepeatMode,
+      addToQueue,
+      removeFromQueue,
+      clearQueue,
+      stopPlayback,
+    ]
+  );
+
   return (
-    <PlayerContext.Provider
-      value={{
-        currentSong,
-        currentArtworkUrl,
-        queue,
-        queueIndex,
-        isPlaying,
-        isBuffering,
-        isRefreshingUrl,
-        currentTime,
-        duration,
-        volume,
-        muted,
-        shuffle,
-        repeatMode,
-        error,
-        enginePlatform,
-        isExpanded,
-        isQueueOpen,
-        playSong,
-        togglePlay,
-        playNext,
-        playPrevious,
-        seek,
-        setVolume,
-        toggleMute,
-        toggleShuffle,
-        cycleRepeatMode,
-        addToQueue,
-        removeFromQueue,
-        clearQueue,
-        setExpanded,
-        setQueueOpen,
-        stopPlayback,
-      }}
-    >
-      {children}
+    <PlayerContext.Provider value={playerValue}>
+      <PlaybackTimeContext.Provider value={timeValue}>{children}</PlaybackTimeContext.Provider>
     </PlayerContext.Provider>
   );
+}
+
+export function usePlayerTime(): PlaybackTimeContextValue {
+  return useContext(PlaybackTimeContext);
 }
 
 export function usePlayer(): PlayerContextValue {

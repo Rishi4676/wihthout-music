@@ -1,14 +1,15 @@
 {
-  "versionCode": 21,
-  "versionName": "1.15.2",
-  "title": "Fixed Source Error for All 1,079 Drive Songs!",
+  "versionCode": 22,
+  "versionName": "1.16.0",
+  "title": "Zero-Lag Performance & Traffic Control!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": false,
   "features": [
-    "Automatically upgrades old Google Drive permission to include drive.readonly (fixes Source error / 404)",
-    "Force-refreshes Drive access token on playback error instead of reusing an old token",
-    "Shows exact HTTP status code in playback errors if Google Drive access needs re-approval"
+    "Isolated playback time updates so song lists never re-render while music plays (up to 10x smoother)",
+    "Drive artwork traffic limiter (max 3 concurrent + LRU cache) keeps bandwidth free for audio streaming",
+    "Faster ExoPlayer startup (500ms) with larger mobile buffer (12s–45s) for stutter-free playback",
+    "Windowed Queue, Storage, Artists, and Albums lists for instant 60fps browsing with 1,079+ songs"
   ],
-  "notes": "Install this update and tap Play — approve Google Drive once and all 1,079 songs stream smoothly!"
+  "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }

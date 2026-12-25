@@ -15,7 +15,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { usePlayer } from '@/contexts/PlayerContext';
+import { usePlayer, usePlayerTime } from '@/contexts/PlayerContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLibrary } from '@/contexts/LibraryContext';
 import { useToast } from '@/contexts/ToastContext';
@@ -35,8 +35,6 @@ export function ExpandedPlayer() {
     isPlaying,
     isBuffering,
     isRefreshingUrl,
-    currentTime,
-    duration,
     volume,
     muted,
     shuffle,
@@ -54,6 +52,7 @@ export function ExpandedPlayer() {
     toggleShuffle,
     cycleRepeatMode,
   } = usePlayer();
+  const { currentTime, duration } = usePlayerTime();
 
   const liveSong = currentSong ? songMap.get(currentSong.songId) || currentSong : null;
   const effectiveDuration = duration > 0 ? duration : liveSong?.duration || 0;

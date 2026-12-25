@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -62,6 +62,7 @@ export function StoragePage() {
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(60);
 
   const loadSummary = useCallback(async () => {
     setLoading(true);
@@ -281,7 +282,9 @@ export function StoragePage() {
     }
   };
 
-  const sortedBySize = [...songs].sort((a, b) => b.fileSize - a.fileSize);
+  const sortedBySize = useMemo(() => [...songs].sort((a, b) => b.fileSize - a.fileSize), [songs]);
+  const visibleBySize = useMemo(() => sortedBySize.slice(0, visibleLimit), [sortedBySize, visibleLimit]);
+  const remainingStorageCount = Math.max(0, sortedBySize.length - visibleBySize.length);
 
   return (
     <div className="space-y-6">
@@ -524,41 +527,54 @@ export function StoragePage() {
           {sortedBySize.length === 0 ? (
             <p className="p-8 text-center text-sm text-zinc-500">No files stored in the cloud yet.</p>
           ) : (
-            <div className="divide-y divide-white/[0.05]">
-              {sortedBySize.map((song) => (
-                <div key={song.songId} className="flex items-center gap-3 px-4 py-3 hover:bg-white/[0.02]">
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.has(song.songId)}
-                    onChange={() => toggleSelect(song.songId)}
-                    className="h-4 w-4 rounded border-white/20 bg-obsidian accent-violet-500"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate text-sm font-medium text-white">{song.title}</p>
-                      <span className="shrink-0 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-zinc-300">
-                        {song.storageProvider === 'gdrive' || isGdriveKey(song.r2ObjectKey) ? 'Drive' : 'B2'}
-                      </span>
+            <>
+              <div className="divide-y divide-white/[0.05]">
+                {visibleBySize.map((song) => (
+                  <div key={song.songId} className="cv-row flex items-center gap-3 px-4 py-3 hover:bg-white/[0.02]">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(song.songId)}
+                      onChange={() => toggleSelect(song.songId)}
+                      className="h-4 w-4 rounded border-white/20 bg-obsidian accent-violet-500"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-sm font-medium text-white">{song.title}</p>
+                        <span className="shrink-0 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-zinc-300">
+                          {song.storageProvider === 'gdrive' || isGdriveKey(song.r2ObjectKey) ? 'Drive' : 'B2'}
+                        </span>
+                      </div>
+                      <p className="truncate text-xs text-zinc-500">
+                        {song.artist} · {song.mimeType} · Uploaded {formatRelativeDate(song.uploadedAt)}
+                      </p>
                     </div>
-                    <p className="truncate text-xs text-zinc-500">
-                      {song.artist} · {song.mimeType} · Uploaded {formatRelativeDate(song.uploadedAt)}
-                    </p>
+                    <span className="shrink-0 text-xs font-medium tabular-nums text-zinc-300">
+                      {formatBytes(song.fileSize, 2)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => requestDelete(song)}
+                      className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-400"
+                      aria-label={`Delete ${song.title}`}
+                      title="Delete from cloud storage"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
-                  <span className="shrink-0 text-xs font-medium tabular-nums text-zinc-300">
-                    {formatBytes(song.fileSize, 2)}
-                  </span>
+                ))}
+              </div>
+              {remainingStorageCount > 0 && (
+                <div className="border-t border-white/[0.06] p-3">
                   <button
                     type="button"
-                    onClick={() => requestDelete(song)}
-                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-400"
-                    aria-label={`Delete ${song.title}`}
-                    title="Delete from cloud storage"
+                    onClick={() => setVisibleLimit((prev) => prev + 60)}
+                    className="btn-secondary w-full py-2 text-xs"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    Show {Math.min(60, remainingStorageCount)} More ({remainingStorageCount} remaining)
                   </button>
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
         </div>
       </section>

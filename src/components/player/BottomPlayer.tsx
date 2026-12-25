@@ -13,7 +13,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { usePlayer } from '@/contexts/PlayerContext';
+import { usePlayer, usePlayerTime } from '@/contexts/PlayerContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLibrary } from '@/contexts/LibraryContext';
 import { useToast } from '@/contexts/ToastContext';
@@ -32,8 +32,6 @@ export function BottomPlayer() {
     isPlaying,
     isBuffering,
     isRefreshingUrl,
-    currentTime,
-    duration,
     volume,
     muted,
     shuffle,
@@ -50,6 +48,7 @@ export function BottomPlayer() {
     setExpanded,
     setQueueOpen,
   } = usePlayer();
+  const { currentTime, duration } = usePlayerTime();
 
   if (!currentSong) return null;
 
@@ -68,11 +67,11 @@ export function BottomPlayer() {
 
   return (
     <div className="fixed bottom-[calc(59px+max(env(safe-area-inset-bottom,0px),0.5rem))] left-0 right-0 z-30 border-t border-white/[0.08] bg-obsidian/92 backdrop-blur-2xl lg:bottom-0 lg:left-64">
-      {/* Slim progress bar across top on mobile */}
-      <div className="h-[2px] w-full bg-white/10 lg:hidden">
+      {/* Slim GPU-composited progress bar across top on mobile (zero layout reflow) */}
+      <div className="h-[2px] w-full overflow-hidden bg-white/10 lg:hidden">
         <div
-          className="h-full bg-brand-gradient transition-[width] duration-150"
-          style={{ width: `${progressPct}%` }}
+          className="gpu-progress-fill h-full w-full bg-brand-gradient"
+          style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }}
         />
       </div>
 

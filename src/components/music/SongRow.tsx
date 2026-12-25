@@ -78,7 +78,7 @@ export const SongRow = memo(function SongRow({
       onMouseEnter={warmTrack}
       onPointerDown={warmTrack}
       className={cn(
-        'group relative flex items-center gap-2.5 sm:gap-3 rounded-xl px-2.5 py-2 sm:px-3 sm:py-2.5 transition-colors',
+        'cv-row group relative flex items-center gap-2.5 sm:gap-3 rounded-xl px-2.5 py-2 sm:px-3 sm:py-2.5 transition-colors',
         isCurrent
           ? 'bg-violet-500/12 border border-violet-500/25'
           : 'border border-transparent hover:bg-white/[0.04]'

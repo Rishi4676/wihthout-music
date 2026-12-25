@@ -37,9 +37,9 @@ class WithoutPlaybackService : MediaSessionService() {
 
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(30_000)
-            .setUserAgent("WITHOUT-Android/1.2")
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(25_000)
+            .setUserAgent("WITHOUT-Android/1.16")
 
         // Attaches Google Drive Bearer token ONLY for Google Drive API requests (never leaks to Backblaze B2).
         val scopedDataSourceFactory = DataSource.Factory {
@@ -74,8 +74,9 @@ class WithoutPlaybackService : MediaSessionService() {
             }
         }
 
+        // Fast start (500ms) + generous buffer (12s–45s) for stutter-free streaming on mobile data
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(8_000, 35_000, 750, 1_500)
+            .setBufferDurationsMs(12_000, 45_000, 500, 1_500)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 

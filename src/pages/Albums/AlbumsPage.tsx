@@ -28,6 +28,7 @@ export function AlbumsPage() {
   const toast = useToast();
   const { requestDelete, deleteModal } = useDeleteSong();
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [visibleLimit, setVisibleLimit] = useState(60);
 
   const groupedAlbums = useMemo<GroupedAlbum[]>(() => {
     const map = new Map<string, GroupedAlbum>();
@@ -75,7 +76,7 @@ export function AlbumsPage() {
   if (activeAlbum) {
     return (
       <div className="space-y-6">
-        <button type="button" onClick={() => setActiveKey(null)} className="btn-ghost -ml-2">
+        <button type="button" onClick={() => { setActiveKey(null); setVisibleLimit(60); }} className="btn-ghost -ml-2">
           <ArrowLeft className="h-4 w-4" />
           Back to Albums
         </button>
@@ -108,17 +109,28 @@ export function AlbumsPage() {
           </div>
         </div>
 
-        <div className="space-y-1 rounded-2xl border border-white/[0.06] bg-charcoal/50 p-2">
-          {activeAlbum.songs.map((song, idx) => (
-            <SongRow
-              key={song.songId}
-              song={song}
-              index={idx}
-              queueContext={activeAlbum.songs}
-              onFavorite={handleFavorite}
-              onDelete={requestDelete}
-            />
-          ))}
+        <div className="space-y-3">
+          <div className="space-y-1 rounded-2xl border border-white/[0.06] bg-charcoal/50 p-2">
+            {activeAlbum.songs.slice(0, visibleLimit).map((song, idx) => (
+              <SongRow
+                key={song.songId}
+                song={song}
+                index={idx}
+                queueContext={activeAlbum.songs}
+                onFavorite={handleFavorite}
+                onDelete={requestDelete}
+              />
+            ))}
+          </div>
+          {activeAlbum.songs.length > visibleLimit && (
+            <button
+              type="button"
+              onClick={() => setVisibleLimit((prev) => prev + 60)}
+              className="btn-secondary w-full py-2.5 text-xs"
+            >
+              Show {Math.min(60, activeAlbum.songs.length - visibleLimit)} More ({activeAlbum.songs.length - visibleLimit} remaining)
+            </button>
+          )}
         </div>
         {deleteModal}
       </div>
