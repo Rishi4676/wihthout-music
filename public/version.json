@@ -1,16 +1,15 @@
 {
-  "versionCode": 17,
-  "versionName": "1.13.0",
-  "title": "Instant Push Update Alerts!",
+  "versionCode": 18,
+  "versionName": "1.14.0",
+  "title": "First-Time Drive Picker & Synced Updates!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": false,
   "features": [
-    "Real instant Firebase Cloud Messaging push alerts when updates are released",
-    "Wakes up every Android device even when WITHOUT is completely closed",
-    "Adaptive zero-lag 1,000+ song upload engine (isolated O(1) progress map)",
-    "Exact closed-app listening reminders & 15-min backup update checker",
-    "Silent Google Drive deletion & auto-refresh (no repeated logins)"
+    "First-time Google Drive connect always shows account picker to choose your Drive",
+    "After connecting once, Drive stays linked silently (no repeated logins!)",
+    "Update checker now waits for the finished APK release (no premature update prompts!)",
+    "Instant FCM push alerts when new versions finish building"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }

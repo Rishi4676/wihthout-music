@@ -36,8 +36,8 @@ class WithoutUpdateJobService : JobService() {
         private const val CHECK_INTERVAL_MS = 15L * 60L * 1000L // Every 15 min (Android minimum periodic interval)
 
         private val VERSION_URLS = listOf(
-            "https://without-music.pages.dev/version.json",
-            "https://github.com/Rishi4676/wihthout-music/releases/download/latest/version.json"
+            "https://github.com/Rishi4676/wihthout-music/releases/download/latest/version.json",
+            "https://without-music.pages.dev/version.json"
         )
 
         fun schedule(context: Context) {

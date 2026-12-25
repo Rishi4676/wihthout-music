@@ -342,15 +342,20 @@ export async function tryGetDriveTokenSilently(forceRefresh = false): Promise<st
     const uid = resolveActiveUid();
     const profile = getStoredDriveProfile(uid);
 
+    // NEVER silently auto-connect before the user has explicitly picked & linked a Drive account!
+    if (!profile?.connected) {
+      return null;
+    }
+
     if (Capacitor.isNativePlatform()) {
       try {
         const res = await WithoutDrive.getSilentAccessToken({
           scope: DRIVE_SCOPE,
-          email: profile?.email ?? null,
+          email: profile.email ?? null,
           clearToken: forceRefresh,
         });
         if (res.accessToken) {
-          saveToken(res.accessToken, 3400, res.email ?? profile?.email ?? null);
+          saveToken(res.accessToken, 3400, res.email ?? profile.email ?? null);
           return res.accessToken;
         }
         return null;
@@ -378,12 +383,14 @@ export async function tryGetDriveTokenSilently(forceRefresh = false): Promise<st
 export async function connectGoogleDrive(options?: {
   forceAccountPicker?: boolean;
 }): Promise<{ accessToken: string; email: string | null }> {
-  const forcePicker = Boolean(options?.forceAccountPicker);
   const uid = resolveActiveUid();
   const profile = getStoredDriveProfile(uid);
+  const isFirstTimeConnect = !profile?.connected;
+  const shouldShowAccountPicker = Boolean(options?.forceAccountPicker) || isFirstTimeConnect;
 
-  // If NOT switching accounts, try silent refresh FIRST so already-connected users never see a login screen!
-  if (!forcePicker) {
+  // Already-connected users: try silent refresh FIRST so they never have to log in again!
+  // First-time users (or Switch Account): ALWAYS let the user authenticate & choose which Drive account to connect.
+  if (!shouldShowAccountPicker) {
     const silent = await tryGetDriveTokenSilently(false);
     if (silent) {
       return { accessToken: silent, email: getConnectedDriveEmail(uid) };
@@ -391,7 +398,8 @@ export async function connectGoogleDrive(options?: {
   }
 
   if (Capacitor.isNativePlatform()) {
-    if (forcePicker) {
+    if (shouldShowAccountPicker) {
+      // Clear cached GoogleSignIn selection so Android ALWAYS shows the account picker on first connect / switch
       await WithoutDrive.disconnect().catch(() => undefined);
     }
     const result = await FirebaseAuthentication.signInWithGoogle({
@@ -399,7 +407,7 @@ export async function connectGoogleDrive(options?: {
       useCredentialManager: false,
     });
     const accessToken = result.credential?.accessToken;
-    const email = result.user?.email ?? profile?.email ?? null;
+    const email = result.user?.email ?? (!isFirstTimeConnect ? profile?.email : null) ?? null;
     if (!accessToken) {
       throw new Error('Could not get Google Drive permission. Please try again and allow Drive access.');
     }
@@ -411,21 +419,31 @@ export async function connectGoogleDrive(options?: {
   const provider = new GoogleAuthProvider();
   provider.addScope(DRIVE_SCOPE);
 
-  const hintEmail = !forcePicker ? profile?.email || auth.currentUser?.email || null : null;
-  if (forcePicker || !hintEmail) {
+  const hintEmail = !shouldShowAccountPicker ? profile?.email || null : null;
+  if (shouldShowAccountPicker || !hintEmail) {
     provider.setCustomParameters({ prompt: 'select_account' });
   } else {
     provider.setCustomParameters({ login_hint: hintEmail });
   }
 
   let result;
-  if (auth.currentUser) {
-    const hasGoogle = auth.currentUser.providerData.some((p) => p.providerId === 'google.com');
-    result = hasGoogle
-      ? await reauthenticateWithPopup(auth.currentUser, provider)
-      : await linkWithPopup(auth.currentUser, provider);
-  } else {
-    result = await signInWithPopup(auth, provider);
+  try {
+    if (auth.currentUser) {
+      const hasGoogle = auth.currentUser.providerData.some((p) => p.providerId === 'google.com');
+      result = hasGoogle
+        ? await reauthenticateWithPopup(auth.currentUser, provider)
+        : await linkWithPopup(auth.currentUser, provider);
+    } else {
+      result = await signInWithPopup(auth, provider);
+    }
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'auth/user-mismatch') {
+      throw new Error(
+        `Please select your signed-in Google account (${auth.currentUser?.email || 'current account'}) on Web, or use the Android app to link a different Drive account.`
+      );
+    }
+    throw err;
   }
 
   const credential = GoogleAuthProvider.credentialFromResult(result);

@@ -19,9 +19,10 @@ interface RemoteVersion {
   notes?: string;
 }
 
-const VERSION_CHECK_URL = 'https://without-music.pages.dev/version.json';
-const FALLBACK_VERSION_URL =
+// Check GitHub Release version.json FIRST so the app NEVER prompts for an update before the APK finishes building!
+const VERSION_CHECK_URL =
   'https://github.com/Rishi4676/wihthout-music/releases/download/latest/version.json';
+const FALLBACK_VERSION_URL = 'https://without-music.pages.dev/version.json';
 const CHECK_INTERVAL_MS = 15 * 60_000;
 
 export function UpdateChecker() {
