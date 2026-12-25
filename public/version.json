@@ -1,11 +1,12 @@
 {
-  "versionCode": 8,
-  "versionName": "1.5.0",
+  "versionCode": 9,
+  "versionName": "1.5.1",
   "title": "Update and enjoy the music!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": false,
   "features": [
+    "Instant update check every time you open or return to the app",
     "Full-screen update screen showing what's new right inside the app",
     "Instant, responsive song switching with 5-track queue pre-warming",
     "Always lets you choose your Google account (never auto-picks silently)",

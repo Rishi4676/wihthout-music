@@ -60,7 +60,23 @@ export function UpdateChecker() {
 
     void checkApk();
     const timer = window.setInterval(() => void checkApk(), CHECK_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void checkApk();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    let appStateHandle: { remove: () => Promise<void> } | null = null;
+    void CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) void checkApk();
+    }).then((h) => {
+      appStateHandle = h;
+    });
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      void appStateHandle?.remove();
+    };
   }, [stopPlayback]);
 
   // Web / PWA: detect newly deployed Service Worker and show refresh bar
