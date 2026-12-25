@@ -3,13 +3,30 @@ import { useAuth } from './AuthContext';
 import { useLibrary } from './LibraryContext';
 import { useToast } from './ToastContext';
 import { executeSongUpload, type UploadAbortHandle } from '@/services/storage/uploadService';
+import {
+  GDRIVE_PREFIX,
+  isDriveConnected,
+  uploadFileToGoogleDrive,
+} from '@/services/storage/googleDriveService';
+import { createGdriveSong } from '@/services/firestore/db';
 import { optimizeAudioFile, type OptimizationPreset } from '@/services/storage/audioOptimizer';
 import { compressArtworkToJpeg, extractEmbeddedArtwork } from '@/utils/extractArtwork';
 import { detectDuplicateSong, readAudioDuration, validateArtworkFile, validateAudioFile } from '@/utils/audioValidation';
 import { parseFilenameMetadata } from '@/utils/format';
-import type { UploadTask } from '@/types';
+import type { Song, StorageProviderType, UploadTask } from '@/types';
 
 const PRESET_STORAGE_KEY = 'without_upload_quality_preset_v2';
+const TARGET_STORAGE_KEY = 'without_upload_storage_target_v1';
+
+function loadStorageTarget(): StorageProviderType {
+  try {
+    const val = localStorage.getItem(TARGET_STORAGE_KEY);
+    if (val === 'gdrive' || val === 'b2') return val;
+  } catch {
+    // Ignore
+  }
+  return isDriveConnected() ? 'gdrive' : 'b2';
+}
 
 function loadPreset(): OptimizationPreset {
   try {
@@ -31,6 +48,8 @@ interface UploadContextValue {
   isUploading: boolean;
   qualityPreset: OptimizationPreset;
   setQualityPreset: (preset: OptimizationPreset) => void;
+  storageTarget: StorageProviderType;
+  setStorageTarget: (target: StorageProviderType) => void;
   enqueueFiles: (files: FileList | File[]) => Promise<void>;
   updateTask: (id: string, patch: Partial<Pick<UploadTask, 'title' | 'artist' | 'album' | 'genre' | 'artworkFile'>>) => void;
   startUpload: (id: string) => Promise<void>;
@@ -44,11 +63,12 @@ interface UploadContextValue {
 const UploadContext = createContext<UploadContextValue | null>(null);
 
 export function UploadProvider({ children }: { children: React.ReactNode }) {
-  const { getIdToken } = useAuth();
+  const { user, getIdToken } = useAuth();
   const { songs } = useLibrary();
   const toast = useToast();
   const [tasks, setTasks] = useState<UploadTask[]>([]);
   const [qualityPreset, setQualityPresetState] = useState<OptimizationPreset>(loadPreset);
+  const [storageTarget, setStorageTargetState] = useState<StorageProviderType>(loadStorageTarget);
   const abortHandles = useRef<Map<string, UploadAbortHandle>>(new Map());
   const tasksRef = useRef<UploadTask[]>([]);
   tasksRef.current = tasks;
@@ -57,6 +77,15 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     setQualityPresetState(preset);
     try {
       localStorage.setItem(PRESET_STORAGE_KEY, preset);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const setStorageTarget = useCallback((target: StorageProviderType) => {
+    setStorageTargetState(target);
+    try {
+      localStorage.setItem(TARGET_STORAGE_KEY, target);
     } catch {
       // Ignore storage errors
     }
@@ -180,7 +209,93 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      patchTask(id, { status: 'authorizing', progress: 0, uploadedBytes: 0, totalBytes: fileToUpload.size, error: null });
+      patchTask(id, {
+        status: 'authorizing',
+        progress: 0,
+        uploadedBytes: 0,
+        totalBytes: fileToUpload.size,
+        storageProvider: storageTarget,
+        error: null,
+      });
+
+      if (storageTarget === 'gdrive') {
+        if (!user) {
+          patchTask(id, { status: 'error', error: 'Please sign in before uploading.' });
+          return;
+        }
+        const { promise: drivePromise, abort } = uploadFileToGoogleDrive({
+          file: fileToUpload,
+          displayName: `${(task.title.trim() || task.file.name).replace(/[/\\:*?"<>|]+/g, ' ')}__${Date.now()}.${
+            fileToUpload.name.split('.').pop() || 'mp3'
+          }`,
+          onProgress: (loaded, total) => {
+            const pct = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0;
+            patchTask(id, { status: 'uploading', uploadedBytes: loaded, totalBytes: total, progress: pct });
+          },
+        });
+        abortHandles.current.set(id, { abort });
+
+        try {
+          patchTask(id, { status: 'uploading' });
+          const uploaded = await drivePromise;
+          let artworkObjectKey: string | null = null;
+          if (artworkToUpload) {
+            try {
+              const artRes = await uploadFileToGoogleDrive({
+                file: artworkToUpload,
+                displayName: `cover_${Date.now()}.jpg`,
+              }).promise;
+              artworkObjectKey = `${GDRIVE_PREFIX}${artRes.fileId}`;
+            } catch {
+              artworkObjectKey = null;
+            }
+          }
+          patchTask(id, { status: 'verifying' });
+          const songId = `gd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          const now = Date.now();
+          const songDoc: Song = {
+            songId,
+            title: task.title.trim() || task.file.name,
+            artist: task.artist.trim() || 'Unknown Artist',
+            album: task.album.trim() || 'Single',
+            genre: task.genre.trim() || 'Other',
+            duration: Math.max(0, Math.round(task.duration || 0)),
+            fileSize: uploaded.fileSize,
+            mimeType: fileToUpload.type || 'audio/mpeg',
+            r2ObjectKey: `${GDRIVE_PREFIX}${uploaded.fileId}`,
+            artworkObjectKey,
+            storageProvider: 'gdrive',
+            uploadedAt: now,
+            updatedAt: now,
+            isFavorite: false,
+          };
+          await createGdriveSong(user.uid, songDoc);
+          abortHandles.current.delete(id);
+          patchTask(id, {
+            status: 'completed',
+            progress: 100,
+            uploadedBytes: uploaded.fileSize,
+            totalBytes: uploaded.fileSize,
+            songId,
+            optimizationNote,
+            error: null,
+          });
+          toast.success(
+            'Saved to your Google Drive',
+            `"${task.title}" is stored in your private 15 GB Drive folder.`
+          );
+        } catch (err) {
+          abortHandles.current.delete(id);
+          if (err instanceof Error && err.name === 'AbortError') {
+            patchTask(id, { status: 'canceled', error: 'Upload canceled by user.' });
+          } else {
+            const message = err instanceof Error ? err.message : 'Google Drive upload failed.';
+            patchTask(id, { status: 'error', error: message });
+            toast.error(`Upload failed: ${task.title}`, message);
+          }
+        }
+        return;
+      }
 
       const { promise, controller } = executeSongUpload({
         file: fileToUpload,
@@ -231,7 +346,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [getIdToken, patchTask, qualityPreset, toast]
+    [getIdToken, patchTask, qualityPreset, storageTarget, toast, user]
   );
 
   const startAllQueued = useCallback(async () => {
@@ -298,6 +413,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         isUploading,
         qualityPreset,
         setQualityPreset,
+        storageTarget,
+        setStorageTarget,
         enqueueFiles,
         updateTask,
         startUpload,

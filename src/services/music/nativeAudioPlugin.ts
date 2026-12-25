@@ -7,6 +7,7 @@ export interface NativeTrackMetadata {
   album: string;
   artworkUrl?: string | null;
   streamUrl: string;
+  authToken?: string | null;
   startPositionMs?: number;
   volume?: number;
 }

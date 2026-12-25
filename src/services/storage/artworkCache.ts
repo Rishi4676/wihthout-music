@@ -1,4 +1,5 @@
 import { getSignedArtworkUrl } from './apiClient';
+import { fetchDriveArtworkBlobUrl, isGdriveKey } from './googleDriveService';
 
 // In-memory-only short-lived URL cache for album/playlist artwork (NOT audio).
 // Cleared on logout or page reload.
@@ -15,6 +16,10 @@ export async function resolveArtworkUrl(
   getIdToken: (force?: boolean) => Promise<string>
 ): Promise<string | null> {
   if (!objectKey) return null;
+
+  if (isGdriveKey(objectKey)) {
+    return fetchDriveArtworkBlobUrl(objectKey);
+  }
 
   const existing = cache.get(objectKey);
   if (existing && existing.expiresAt - 60_000 > Date.now()) {

@@ -4,6 +4,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { usePlayer } from '@/contexts/PlayerContext';
 import { useToast } from '@/contexts/ToastContext';
 import { deleteSongRemote } from '@/services/storage/apiClient';
+import { deleteFileFromGoogleDrive, isGdriveKey } from '@/services/storage/googleDriveService';
+import { deleteGdriveSongDoc } from '@/services/firestore/db';
 import { invalidateStreamUrl } from '@/services/music/streamUrlCache';
 import type { Song } from '@/types';
 
@@ -12,7 +14,7 @@ import type { Song } from '@/types';
  * from private cloud storage, deletes the Firestore record, and updates storageUsed.
  */
 export function useDeleteSong(onDeleted?: (song: Song) => void) {
-  const { getIdToken } = useAuth();
+  const { user, getIdToken } = useAuth();
   const { currentSong, stopPlayback } = usePlayer();
   const toast = useToast();
   const [target, setTarget] = useState<Song | null>(null);
@@ -22,10 +24,22 @@ export function useDeleteSong(onDeleted?: (song: Song) => void) {
     if (!target) return;
     setDeleting(true);
     try {
-      await deleteSongRemote(getIdToken, target.songId);
+      const isDrive = target.storageProvider === 'gdrive' || isGdriveKey(target.r2ObjectKey);
+      if (isDrive) {
+        await deleteFileFromGoogleDrive(target.r2ObjectKey);
+        if (target.artworkObjectKey && isGdriveKey(target.artworkObjectKey)) {
+          await deleteFileFromGoogleDrive(target.artworkObjectKey).catch(() => undefined);
+        }
+        if (user) await deleteGdriveSongDoc(user.uid, target.songId);
+      } else {
+        await deleteSongRemote(getIdToken, target.songId);
+      }
       invalidateStreamUrl(target.songId);
       if (currentSong?.songId === target.songId) stopPlayback();
-      toast.success('Deleted from cloud', `"${target.title}" was removed from your library and cloud storage.`);
+      toast.success(
+        isDrive ? 'Deleted from Google Drive' : 'Deleted from cloud',
+        `"${target.title}" was removed from your library and storage.`
+      );
       onDeleted?.(target);
       setTarget(null);
     } catch (err) {

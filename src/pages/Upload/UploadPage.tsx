@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Cloud,
+  HardDrive,
   ImagePlus,
   Loader2,
   RotateCcw,
@@ -11,6 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import { useUploads } from '@/contexts/UploadContext';
+import { useToast } from '@/contexts/ToastContext';
+import { connectGoogleDrive, isDriveConnected } from '@/services/storage/googleDriveService';
 import { OPTIMIZATION_PRESETS, type OptimizationPreset } from '@/services/storage/audioOptimizer';
 import { canPlayOpus } from '@/utils/audioValidation';
 import { GENRE_OPTIONS, MAX_AUDIO_FILE_SIZE_BYTES, SUPPORTED_AUDIO_EXTENSIONS } from '@/utils/constants';
@@ -22,6 +26,8 @@ export function UploadPage() {
     tasks,
     qualityPreset,
     setQualityPreset,
+    storageTarget,
+    setStorageTarget,
     enqueueFiles,
     updateTask,
     startUpload,
@@ -31,9 +37,26 @@ export function UploadPage() {
     removeTask,
     clearCompleted,
   } = useUploads();
+  const toast = useToast();
   const [dragging, setDragging] = useState(false);
+  const [connectingDrive, setConnectingDrive] = useState(false);
+  const [driveConnected, setDriveConnected] = useState(() => isDriveConnected());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const opusSupported = canPlayOpus();
+
+  const handleConnectDrive = async () => {
+    setConnectingDrive(true);
+    try {
+      await connectGoogleDrive();
+      setDriveConnected(true);
+      setStorageTarget('gdrive');
+      toast.success('Google Drive connected', 'Uploads will save to your own 15 GB Drive folder.');
+    } catch (err) {
+      toast.error('Google Drive connection failed', err instanceof Error ? err.message : undefined);
+    } finally {
+      setConnectingDrive(false);
+    }
+  };
 
   const queuedCount = tasks.filter((t) => t.status === 'queued').length;
   const completedCount = tasks.filter((t) => t.status === 'completed' || t.status === 'canceled').length;
@@ -69,6 +92,67 @@ export function UploadPage() {
             </button>
           )}
         </div>
+      </div>
+
+      {/* Storage Destination Picker (Hybrid: Personal 15 GB Google Drive + Shared 10 GB B2) */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <button
+          type="button"
+          onClick={() => {
+            setStorageTarget('gdrive');
+            if (!driveConnected) void handleConnectDrive();
+          }}
+          className={cn(
+            'flex items-start gap-3 rounded-2xl border p-4 text-left transition-all',
+            storageTarget === 'gdrive'
+              ? 'border-violet-400/70 bg-violet-500/12 shadow-glow'
+              : 'border-white/[0.08] bg-charcoal/70 hover:border-white/20'
+          )}
+        >
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/15 text-blue-300">
+            {connectingDrive ? <Loader2 className="h-5 w-5 animate-spin" /> : <HardDrive className="h-5 w-5" />}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-white">My Google Drive</span>
+              <span className={cn(
+                'rounded-full px-2 py-0.5 text-[10px] font-medium',
+                driveConnected ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/10 text-zinc-300'
+              )}>
+                {driveConnected ? 'Connected' : '15 GB Free Each'}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-zinc-400">
+              Stored privately in your own Google Drive <span className="text-zinc-200">WITHOUT Music</span> folder.
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStorageTarget('b2')}
+          className={cn(
+            'flex items-start gap-3 rounded-2xl border p-4 text-left transition-all',
+            storageTarget === 'b2'
+              ? 'border-violet-400/70 bg-violet-500/12 shadow-glow'
+              : 'border-white/[0.08] bg-charcoal/70 hover:border-white/20'
+          )}
+        >
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-500/15 text-violet-300">
+            <Cloud className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-white">Shared Cloud (B2)</span>
+              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-zinc-300">
+                10 GB Shared
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-zinc-400">
+              Ultra-fast streaming & seeking via private Backblaze B2 bucket.
+            </p>
+          </div>
+        </button>
       </div>
 
       {/* Storage Optimizer Quality Selector */}

@@ -8,6 +8,12 @@ import {
   prefetchStreamUrls,
 } from '@/services/music/streamUrlCache';
 import { resolveArtworkUrl } from '@/services/storage/artworkCache';
+import {
+  ensureDriveToken,
+  fetchDriveAudioBlobUrl,
+  getDriveMediaUrl,
+  isGdriveKey,
+} from '@/services/storage/googleDriveService';
 import { detectArtworkMimeType } from '@/utils/extractArtwork';
 import { recordPlaybackHistory, updateSongMetadata } from '@/services/firestore/db';
 import { useAuth } from './AuthContext';
@@ -147,6 +153,28 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!song || !user || !engineRef.current) return false;
       setIsRefreshingUrl(true);
       try {
+        if (song.storageProvider === 'gdrive' || isGdriveKey(song.r2ObjectKey)) {
+          if (engineRef.current.platform === 'android-media3') {
+            const token = await ensureDriveToken();
+            await engineRef.current.loadAndPlay({
+              song,
+              streamUrl: getDriveMediaUrl(song.r2ObjectKey),
+              authToken: token,
+              artworkUrl: `${window.location.origin}/default-cover-512.png`,
+              startPositionSec: currentTimeRef.current,
+              volume: mutedRef.current ? 0 : volumeRef.current,
+              autoPlay: preservePlay,
+            });
+            urlExpiresAtRef.current = Date.now() + 3000_000;
+          } else {
+            const blobUrl = await fetchDriveAudioBlobUrl(song.r2ObjectKey);
+            await engineRef.current.replaceStreamUrl(blobUrl, currentTimeRef.current, preservePlay);
+            urlExpiresAtRef.current = 0;
+          }
+          setError(null);
+          setIsRefreshingUrl(false);
+          return true;
+        }
         invalidateStreamUrl(song.songId);
         const signed = await fetchStreamUrlCached(song.songId, getIdToken, true);
         urlExpiresAtRef.current = signed.expiresAt;
@@ -322,13 +350,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return art;
       });
 
-      // Pre-warm the next track in the queue asynchronously for instant transitions
+      // Pre-warm the next track in the queue asynchronously for instant transitions (B2 tracks only)
       const warmNextTrack = () => {
         const q = queueRef.current;
         if (q.length <= 1) return;
         const nextIdx = (queueIndexRef.current + 1) % q.length;
         const nextSong = q[nextIdx];
         if (!nextSong || nextSong.songId === song.songId) return;
+        if (nextSong.storageProvider === 'gdrive' || isGdriveKey(nextSong.r2ObjectKey)) return;
         void prefetchStreamUrls([nextSong.songId], getIdToken).then(() => {
           const cachedNext = getCachedStreamUrl(nextSong.songId);
           if (cachedNext && engineRef.current) {
@@ -338,19 +367,37 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       };
 
       try {
-        // Fast path: if the short-lived signed URL is already cached in memory, start IMMEDIATELY
-        // inside the user click gesture (0 ms Worker wait + avoids mobile autoplay blocks!).
-        const signed = getCachedStreamUrl(song.songId) || (await fetchStreamUrlCached(song.songId, getIdToken));
-        urlExpiresAtRef.current = signed.expiresAt;
-        // On native Android, wait briefly if artwork is already cached so Media3 notification shows it
-        const artUrl =
+        const isDriveSong = song.storageProvider === 'gdrive' || isGdriveKey(song.r2ObjectKey);
+        let streamUrl = '';
+        let authToken: string | null = null;
+
+        if (isDriveSong) {
+          if (engineRef.current.platform === 'android-media3') {
+            authToken = await ensureDriveToken();
+            streamUrl = getDriveMediaUrl(song.r2ObjectKey);
+            urlExpiresAtRef.current = Date.now() + 3000_000;
+          } else {
+            streamUrl = await fetchDriveAudioBlobUrl(song.r2ObjectKey);
+            urlExpiresAtRef.current = 0; // In-memory Blob URL does not expire
+          }
+        } else {
+          // Fast path: if the short-lived signed URL is already cached in memory, start IMMEDIATELY
+          const signed = getCachedStreamUrl(song.songId) || (await fetchStreamUrlCached(song.songId, getIdToken));
+          streamUrl = signed.url;
+          urlExpiresAtRef.current = signed.expiresAt;
+        }
+
+        // On native Android, wait briefly if artwork is already cached (skip WebView blob: URLs for Media3)
+        const resolvedArt =
           engineRef.current.platform === 'android-media3'
-            ? (await Promise.race([artworkPromise, new Promise<null>((r) => setTimeout(() => r(null), 400))])) ||
-              fallbackArtUrl
-            : fallbackArtUrl;
+            ? await Promise.race([artworkPromise, new Promise<null>((r) => setTimeout(() => r(null), 400))])
+            : null;
+        const artUrl =
+          resolvedArt && !resolvedArt.startsWith('blob:') ? resolvedArt : fallbackArtUrl;
         await engineRef.current.loadAndPlay({
           song,
-          streamUrl: signed.url,
+          streamUrl,
+          authToken,
           artworkUrl: artUrl,
           startPositionSec,
           volume: mutedRef.current ? 0 : volumeRef.current,

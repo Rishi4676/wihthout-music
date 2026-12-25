@@ -152,6 +152,7 @@ export class CloudAudioEngine {
   public async loadAndPlay(params: {
     song: Song;
     streamUrl: string;
+    authToken?: string | null;
     artworkUrl?: string | null;
     startPositionSec?: number;
     volume: number;
@@ -167,6 +168,7 @@ export class CloudAudioEngine {
         album: params.song.album,
         artworkUrl: params.artworkUrl ?? null,
         streamUrl: params.streamUrl,
+        authToken: params.authToken ?? null,
         startPositionMs: Math.max(0, Math.round((params.startPositionSec || 0) * 1000)),
         volume: params.volume,
       });

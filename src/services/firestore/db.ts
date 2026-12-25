@@ -155,6 +155,17 @@ export async function toggleSongFavorite(
   await updateDoc(songDocRef(uid, songId), { isFavorite, updatedAt: Date.now() });
 }
 
+export async function createGdriveSong(uid: string, song: Song): Promise<void> {
+  await setDoc(songDocRef(uid, song.songId), {
+    ...song,
+    storageProvider: 'gdrive',
+  });
+}
+
+export async function deleteGdriveSongDoc(uid: string, songId: string): Promise<void> {
+  await deleteDoc(songDocRef(uid, songId));
+}
+
 // ============================================================
 // Albums
 // ============================================================

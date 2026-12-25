@@ -55,8 +55,32 @@ service cloud.firestore {
       match /songs/{songId} {
         allow read: if isOwner(uid);
 
-        allow create: if false;
-        allow delete: if false;
+        // B2 songs are strictly created & deleted by the Cloudflare Worker.
+        // Per-user Google Drive songs (stored in the user's own Drive via drive.file scope)
+        // may be created & deleted directly by the verified owner.
+        allow create: if isOwner(uid)
+          && isEmailVerified()
+          && request.resource.data.storageProvider == 'gdrive'
+          && request.resource.data.songId == songId
+          && request.resource.data.r2ObjectKey is string
+          && request.resource.data.r2ObjectKey.matches('^gdrive:.+')
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 200
+          && request.resource.data.artist is string
+          && request.resource.data.artist.size() <= 200
+          && request.resource.data.album is string
+          && request.resource.data.album.size() <= 200
+          && request.resource.data.genre is string
+          && request.resource.data.genre.size() <= 80
+          && request.resource.data.fileSize is number
+          && request.resource.data.fileSize > 0
+          && request.resource.data.duration is number
+          && request.resource.data.duration >= 0
+          && request.resource.data.isFavorite is bool;
+
+        allow delete: if isOwner(uid)
+          && resource.data.storageProvider == 'gdrive';
 
         allow update: if isOwner(uid)
           && isEmailVerified()

@@ -184,10 +184,12 @@ class WithoutAudioPlugin : Plugin() {
         val artist = call.getString("artist") ?: "Unknown Artist"
         val album = call.getString("album") ?: "Single"
         val artworkUrl = call.getString("artworkUrl")
+        val authToken = call.getString("authToken")
         val startMs = call.getLongCompat("startPositionMs", 0L)
         val vol = call.getFloat("volume") ?: lastKnownVolume
         lastKnownVolume = vol.coerceIn(0f, 1f)
         currentSongId = songId
+        WithoutPlaybackService.driveAuthToken = authToken
 
         withController(call) { player ->
             val item = buildMediaItem(songId, title, artist, album, streamUrl, artworkUrl)
@@ -239,6 +241,7 @@ class WithoutAudioPlugin : Plugin() {
     @PluginMethod
     fun stop(call: PluginCall) {
         currentSongId = null
+        WithoutPlaybackService.driveAuthToken = null
         mainHandler.post {
             controller?.stop()
             controller?.clearMediaItems()
@@ -279,6 +282,7 @@ class WithoutAudioPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        WithoutPlaybackService.driveAuthToken = null
         mainHandler.removeCallbacks(progressTicker)
         controller?.run {
             pause()

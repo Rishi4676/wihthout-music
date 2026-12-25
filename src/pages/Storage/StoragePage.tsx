@@ -16,6 +16,16 @@ import { useUploads } from '@/contexts/UploadContext';
 import { usePlayer } from '@/contexts/PlayerContext';
 import { useToast } from '@/contexts/ToastContext';
 import { cleanupOrphanFiles, deleteSongRemote, fetchStorageSummary } from '@/services/storage/apiClient';
+import {
+  clearDriveSession,
+  connectGoogleDrive,
+  deleteFileFromGoogleDrive,
+  fetchDriveStorageQuota,
+  isDriveConnected,
+  isGdriveKey,
+  type DriveQuotaInfo,
+} from '@/services/storage/googleDriveService';
+import { deleteGdriveSongDoc } from '@/services/firestore/db';
 import { ConfirmModal } from '@/components/common/ConfirmModal';
 import { useDeleteSong } from '@/hooks/useDeleteSong';
 import {
@@ -27,13 +37,16 @@ import { formatBytes, formatRelativeDate } from '@/utils/format';
 import type { StorageSummary } from '@/types';
 
 export function StoragePage() {
-  const { getIdToken } = useAuth();
+  const { user, getIdToken } = useAuth();
   const { songs } = useLibrary();
   const { failedTasks, retryTask, removeTask } = useUploads();
   const { currentSong, stopPlayback } = usePlayer();
   const toast = useToast();
 
   const [summary, setSummary] = useState<StorageSummary | null>(null);
+  const [driveConnected, setDriveConnected] = useState(() => isDriveConnected());
+  const [driveQuota, setDriveQuota] = useState<DriveQuotaInfo | null>(null);
+  const [driveBusy, setDriveBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -59,9 +72,51 @@ export function StoragePage() {
     }
   }, [getIdToken]);
 
+  const loadDriveQuota = useCallback(async () => {
+    if (!isDriveConnected()) {
+      setDriveConnected(false);
+      setDriveQuota(null);
+      return;
+    }
+    setDriveBusy(true);
+    try {
+      const q = await fetchDriveStorageQuota();
+      setDriveConnected(true);
+      setDriveQuota(q);
+    } catch {
+      setDriveConnected(false);
+      setDriveQuota(null);
+    } finally {
+      setDriveBusy(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadSummary();
-  }, [loadSummary]);
+    void loadDriveQuota();
+  }, [loadSummary, loadDriveQuota]);
+
+  const handleConnectDrive = async () => {
+    setDriveBusy(true);
+    try {
+      await connectGoogleDrive();
+      setDriveConnected(true);
+      const q = await fetchDriveStorageQuota();
+      setDriveQuota(q);
+      toast.success('Google Drive connected', 'Your personal 15 GB Drive storage is ready.');
+    } catch (err) {
+      toast.error('Google Drive failed', err instanceof Error ? err.message : undefined);
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleDisconnectDrive = () => {
+    clearDriveSession();
+    setDriveConnected(false);
+    setDriveQuota(null);
+    toast.info('Google Drive disconnected', 'Your uploaded files remain safely in your Drive.');
+  };
 
   const { requestDelete, deleteModal } = useDeleteSong(() => void loadSummary());
 
@@ -90,7 +145,17 @@ export function StoragePage() {
     let fail = 0;
     for (const songId of selectedIds) {
       try {
-        await deleteSongRemote(getIdToken, songId);
+        const song = songs.find((s) => s.songId === songId);
+        const isDrive = song && (song.storageProvider === 'gdrive' || isGdriveKey(song.r2ObjectKey));
+        if (isDrive && song) {
+          await deleteFileFromGoogleDrive(song.r2ObjectKey);
+          if (song.artworkObjectKey && isGdriveKey(song.artworkObjectKey)) {
+            await deleteFileFromGoogleDrive(song.artworkObjectKey).catch(() => undefined);
+          }
+          if (user) await deleteGdriveSongDoc(user.uid, song.songId);
+        } else {
+          await deleteSongRemote(getIdToken, songId);
+        }
         if (currentSong?.songId === songId) stopPlayback();
         ok += 1;
       } catch {
@@ -172,6 +237,65 @@ export function StoragePage() {
           </div>
         </div>
       )}
+
+      {/* Personal Google Drive Storage Card (15 GB Free Per Person) */}
+      <div className="rounded-3xl border border-blue-500/20 bg-gradient-to-br from-blue-950/30 via-charcoal/80 to-charcoal/80 p-6 md:p-7">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-xs uppercase tracking-[0.2em] text-blue-300">
+              My Google Drive (15 GB Free Per Person)
+            </p>
+            <p className="mt-2 font-display text-3xl font-semibold text-white">
+              {driveQuota ? formatBytes(driveQuota.usageBytes) : driveConnected ? 'Connected' : 'Not Connected'}
+            </p>
+            <p className="mt-1 text-xs text-zinc-400">
+              {driveQuota
+                ? `of ${formatBytes(driveQuota.limitBytes)} total Google Drive storage (${formatBytes(driveQuota.remainingBytes, 1)} free)`
+                : 'Connect your own Google Drive so your songs never use the shared 10 GB B2 bucket.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {driveConnected ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void loadDriveQuota()}
+                  disabled={driveBusy}
+                  className="btn-secondary py-2 text-xs"
+                >
+                  {driveBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDisconnectDrive}
+                  className="btn-ghost py-2 text-xs text-zinc-400 hover:text-white"
+                >
+                  Disconnect
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleConnectDrive()}
+                disabled={driveBusy}
+                className="btn-primary py-2 text-xs"
+              >
+                {driveBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <HardDrive className="h-3.5 w-3.5" />}
+                Connect Google Drive
+              </button>
+            )}
+          </div>
+        </div>
+        {driveQuota && (
+          <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-blue-500 to-cyan-400 transition-all duration-500"
+              style={{ width: `${Math.max(driveQuota.usagePercent > 0 ? 1.5 : 0, driveQuota.usagePercent)}%` }}
+            />
+          </div>
+        )}
+      </div>
 
       {/* Storage Overview Card */}
       <div className="rounded-3xl border border-white/[0.08] bg-charcoal/80 p-6 md:p-8">
@@ -297,7 +421,12 @@ export function StoragePage() {
                     className="h-4 w-4 rounded border-white/20 bg-obsidian accent-violet-500"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-white">{song.title}</p>
+                    <div className="flex items-center gap-2">
+                      <p className="truncate text-sm font-medium text-white">{song.title}</p>
+                      <span className="shrink-0 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-zinc-300">
+                        {song.storageProvider === 'gdrive' || isGdriveKey(song.r2ObjectKey) ? 'Drive' : 'B2'}
+                      </span>
+                    </div>
                     <p className="truncate text-xs text-zinc-500">
                       {song.artist} · {song.mimeType} · Uploaded {formatRelativeDate(song.uploadedAt)}
                     </p>

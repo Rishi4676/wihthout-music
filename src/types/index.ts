@@ -17,6 +17,8 @@ export interface UserProfile {
   preferences: UserPreferences;
 }
 
+export type StorageProviderType = 'b2' | 'gdrive';
+
 export interface Song {
   songId: string;
   title: string;
@@ -28,6 +30,7 @@ export interface Song {
   mimeType: string;
   r2ObjectKey: string;
   artworkObjectKey: string | null;
+  storageProvider?: StorageProviderType;
   uploadedAt: number;
   updatedAt: number;
   isFavorite: boolean;
@@ -104,6 +107,7 @@ export interface UploadTask {
   error: string | null;
   duplicateWarning: string | null;
   optimizationNote?: string | null;
+  storageProvider?: StorageProviderType;
   songId?: string;
   createdAt: number;
 }

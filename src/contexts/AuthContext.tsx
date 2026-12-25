@@ -21,6 +21,7 @@ import {
   isFirebaseConfigured,
 } from '@/services/firebase/config';
 import { mapFirebaseAuthError } from '@/services/firebase/errors';
+import { clearDriveSession } from '@/services/storage/googleDriveService';
 import {
   ensureUserProfile,
   subscribeUserProfile,
@@ -186,6 +187,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (Capacitor.isNativePlatform()) {
         await FirebaseAuthentication.signOut().catch(() => undefined);
       }
+      clearDriveSession();
       await firebaseSignOut(auth);
       setProfile(null);
     } catch (error) {

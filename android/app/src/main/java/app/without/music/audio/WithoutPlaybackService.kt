@@ -7,7 +7,10 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -20,6 +23,11 @@ import androidx.media3.session.MediaSessionService
  * Stops playback and removes the notification automatically when the app is swiped/closed.
  */
 class WithoutPlaybackService : MediaSessionService() {
+    companion object {
+        @Volatile
+        var driveAuthToken: String? = null
+    }
+
     private var mediaSession: MediaSession? = null
     private var player: ExoPlayer? = null
 
@@ -27,11 +35,44 @@ class WithoutPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+        val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
-            .setUserAgent("WITHOUT-Android/1.0")
+            .setUserAgent("WITHOUT-Android/1.2")
+
+        // Attaches Google Drive Bearer token ONLY for Google Drive API requests (never leaks to Backblaze B2).
+        val scopedDataSourceFactory = DataSource.Factory {
+            val delegate = httpFactory.createDataSource()
+            object : DataSource {
+                override fun addTransferListener(transferListener: TransferListener) {
+                    delegate.addTransferListener(transferListener)
+                }
+
+                override fun open(dataSpec: DataSpec): Long {
+                    val host = dataSpec.uri.host?.lowercase() ?: ""
+                    val token = driveAuthToken
+                    if (host.endsWith("googleapis.com") && !token.isNullOrBlank()) {
+                        delegate.setRequestProperty("Authorization", "Bearer $token")
+                    } else {
+                        delegate.clearRequestProperty("Authorization")
+                    }
+                    return delegate.open(dataSpec)
+                }
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    return delegate.read(buffer, offset, length)
+                }
+
+                override fun getUri() = delegate.uri
+
+                override fun getResponseHeaders() = delegate.responseHeaders
+
+                override fun close() {
+                    delegate.close()
+                }
+            }
+        }
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 45_000, 2_000, 4_000)
@@ -44,7 +85,7 @@ class WithoutPlaybackService : MediaSessionService() {
             .build()
 
         val exoPlayer = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(scopedDataSourceFactory))
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
@@ -91,6 +132,7 @@ class WithoutPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        driveAuthToken = null
         mediaSession?.run {
             player.release()
             release()
