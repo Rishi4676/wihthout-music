@@ -1,6 +1,6 @@
 // App-shell-only service worker for PWA installability.
 // IMPORTANT: Never caches audio streams, signed playback URLs, or private API responses.
-const SHELL_CACHE = 'without-shell-v6';
+const SHELL_CACHE = 'without-shell-v7';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -39,10 +39,19 @@ self.addEventListener('fetch', (event) => {
   // Never intercept Range requests
   if (req.headers.has('range')) return;
 
-  // Network-first for HTML navigations so users always get fresh deployments
+  // Network-first for HTML navigations so users always get fresh deployments,
+  // with a cached shell fallback if launched briefly offline.
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).catch(() => caches.match('/index.html'))
+      fetch(req)
+        .then((res) => {
+          if (res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            void caches.open(SHELL_CACHE).then((cache) => cache.put('/index.html', copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match('/index.html'))
     );
     return;
   }

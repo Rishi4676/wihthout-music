@@ -22,6 +22,7 @@ import com.google.common.util.concurrent.MoreExecutors
 class WithoutAudioPlugin : Plugin() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
+    private var listenerAttached = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var currentSongId: String? = null
     private var lastKnownVolume: Float = 0.85f
@@ -43,20 +44,25 @@ class WithoutAudioPlugin : Plugin() {
         controllerFuture = future
         future.addListener(
             {
-                try {
-                    controller = future.get()
-                    attachPlayerListener()
-                    mainHandler.post(progressTicker)
-                } catch (e: Exception) {
-                    notifyPlaybackError(e.message ?: "Failed to connect to playback service.", -1)
+                mainHandler.post {
+                    try {
+                        val ready = controller ?: future.get().also { controller = it }
+                        if (!listenerAttached) {
+                            attachPlayerListener(ready)
+                            listenerAttached = true
+                            mainHandler.post(progressTicker)
+                        }
+                    } catch (e: Exception) {
+                        notifyPlaybackError(e.message ?: "Failed to connect to playback service.", -1)
+                    }
                 }
             },
             MoreExecutors.directExecutor()
         )
     }
 
-    private fun attachPlayerListener() {
-        controller?.addListener(object : Player.Listener {
+    private fun attachPlayerListener(player: MediaController) {
+        player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 emitPlaybackState()
             }
@@ -137,6 +143,39 @@ class WithoutAudioPlugin : Plugin() {
             .build()
     }
 
+    private fun withController(call: PluginCall, action: (MediaController) -> Unit) {
+        mainHandler.post {
+            val existing = controller
+            if (existing != null) {
+                action(existing)
+                return@post
+            }
+            val future = controllerFuture
+            if (future == null) {
+                call.reject("Playback service not ready yet.")
+                return@post
+            }
+            future.addListener(
+                {
+                    mainHandler.post {
+                        try {
+                            val ready = controller ?: future.get().also { controller = it }
+                            if (!listenerAttached) {
+                                attachPlayerListener(ready)
+                                listenerAttached = true
+                                mainHandler.post(progressTicker)
+                            }
+                            action(ready)
+                        } catch (e: Exception) {
+                            call.reject(e.message ?: "Playback service unavailable.")
+                        }
+                    }
+                },
+                MoreExecutors.directExecutor()
+            )
+        }
+    }
+
     @PluginMethod
     fun playTrack(call: PluginCall) {
         val songId = call.getString("songId") ?: return call.reject("Missing songId")
@@ -150,12 +189,7 @@ class WithoutAudioPlugin : Plugin() {
         lastKnownVolume = vol.coerceIn(0f, 1f)
         currentSongId = songId
 
-        mainHandler.post {
-            val player = controller
-            if (player == null) {
-                call.reject("Playback service not ready yet.")
-                return@post
-            }
+        withController(call) { player ->
             val item = buildMediaItem(songId, title, artist, album, streamUrl, artworkUrl)
             player.volume = lastKnownVolume
             player.setMediaItem(item, startMs.coerceAtLeast(0L))
@@ -172,8 +206,7 @@ class WithoutAudioPlugin : Plugin() {
         val positionMs = call.getLongCompat("positionMs", 0L)
         val autoPlay = call.getBoolean("autoPlay") ?: true
 
-        mainHandler.post {
-            val player = controller ?: return@post call.reject("Playback service not ready.")
+        withController(call) { player ->
             val oldMeta = player.currentMediaItem?.mediaMetadata ?: MediaMetadata.EMPTY
             val updated = MediaItem.Builder()
                 .setMediaId(songId)
@@ -255,6 +288,7 @@ class WithoutAudioPlugin : Plugin() {
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controller = null
         controllerFuture = null
+        listenerAttached = false
         super.handleOnDestroy()
     }
 }

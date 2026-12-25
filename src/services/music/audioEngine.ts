@@ -1,7 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { WithoutAudio } from './nativeAudioPlugin';
-import { detectArtworkMimeType } from '@/utils/extractArtwork';
 import type { Song } from '@/types';
 
 export interface EngineCallbacks {
@@ -75,6 +74,8 @@ export class CloudAudioEngine {
     audio.addEventListener('ended', () => this.callbacks.onEnded());
     audio.addEventListener('error', () => {
       this.callbacks.onBufferingChange(false);
+      // Ignore spurious error events fired when stopping or clearing src
+      if (!this.activeSongId || !audio.getAttribute('src')) return;
       const code = audio.error?.code;
       // MEDIA_ERR_NETWORK (2) or MEDIA_ERR_SRC_NOT_SUPPORTED (4) frequently happen when a signed URL expires (403)
       const mayBeExpired = code === MediaError.MEDIA_ERR_NETWORK || code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
@@ -189,23 +190,6 @@ export class CloudAudioEngine {
         }
       };
       this.audio.addEventListener('loadedmetadata', applyStart, { once: true });
-    }
-
-    if ('mediaSession' in navigator) {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: params.song.title,
-        artist: params.song.artist,
-        album: params.song.album,
-        artwork: params.artworkUrl
-          ? [
-              {
-                src: params.artworkUrl,
-                sizes: '512x512',
-                type: detectArtworkMimeType(params.artworkUrl),
-              },
-            ]
-          : [],
-      });
     }
 
     if (params.autoPlay !== false) {

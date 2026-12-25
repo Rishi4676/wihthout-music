@@ -67,7 +67,7 @@ export function BottomPlayer() {
   };
 
   return (
-    <div className="fixed bottom-[64px] left-0 right-0 z-30 border-t border-white/[0.08] bg-obsidian/92 backdrop-blur-2xl lg:bottom-0 lg:left-64">
+    <div className="fixed bottom-[calc(59px+max(env(safe-area-inset-bottom,0px),0.5rem))] left-0 right-0 z-30 border-t border-white/[0.08] bg-obsidian/92 backdrop-blur-2xl lg:bottom-0 lg:left-64">
       {/* Slim progress bar across top on mobile */}
       <div className="h-[2px] w-full bg-white/10 lg:hidden">
         <div

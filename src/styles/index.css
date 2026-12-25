@@ -121,6 +121,10 @@ input[type='range'].without-slider::-moz-range-thumb {
   box-shadow: 0 0 12px rgba(139, 92, 246, 0.75);
 }
 
+.safe-area-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
 .safe-area-bottom {
   padding-bottom: max(env(safe-area-inset-bottom, 0px), 0.5rem);
 }

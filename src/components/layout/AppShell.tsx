@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { DesktopSidebar } from './DesktopSidebar';
 import { MobileBottomNav } from './MobileBottomNav';
 import { BottomPlayer } from '@/components/player/BottomPlayer';
@@ -21,6 +21,23 @@ const MOBILE_TOP_TABS = [
 export function AppShell() {
   const { currentSong } = usePlayer();
   const location = useLocation();
+  const navigate = useNavigate();
+  const restoredTabRef = useRef(false);
+
+  // Restore last visited tab once on launch when enabled in Settings
+  useEffect(() => {
+    if (restoredTabRef.current) return;
+    restoredTabRef.current = true;
+    try {
+      const remember = localStorage.getItem('without_remember_last_tab') === 'true';
+      const last = localStorage.getItem('without_last_tab');
+      if (remember && location.pathname === '/' && last && MOBILE_TOP_TABS.some((t) => t.to === last)) {
+        navigate(last, { replace: true });
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [location.pathname, navigate]);
 
   useEffect(() => {
     try {
@@ -34,12 +51,12 @@ export function AppShell() {
   }, [location.pathname]);
 
   return (
-    <div className="relative flex h-screen w-full overflow-hidden bg-void text-white">
+    <div className="relative flex h-[100dvh] w-full overflow-hidden bg-void text-white">
       <DesktopSidebar />
 
       <div className="relative flex flex-1 flex-col overflow-hidden ambient-mesh">
         {/* Compact mobile top bar + scrollable section tabs */}
-        <header className="shrink-0 border-b border-white/[0.06] bg-obsidian/90 backdrop-blur-xl lg:hidden">
+        <header className="shrink-0 border-b border-white/[0.06] bg-obsidian/90 backdrop-blur-xl safe-area-top lg:hidden">
           <div className="flex h-12 items-center justify-between px-4">
             <WithoutLogo size="sm" />
             <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-500">Cloud Player</span>

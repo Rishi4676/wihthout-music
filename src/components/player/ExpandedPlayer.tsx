@@ -85,7 +85,7 @@ export function ExpandedPlayer() {
           </div>
 
           {/* Header */}
-          <div className="relative z-10 flex items-center justify-between px-6 py-5">
+          <div className="relative z-10 flex items-center justify-between px-6 py-4 safe-area-top">
             <button
               type="button"
               onClick={() => setExpanded(false)}
@@ -119,7 +119,7 @@ export function ExpandedPlayer() {
           </div>
 
           {/* Main Artwork & Controls */}
-          <div className="relative z-10 mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center px-6 pb-10">
+          <div className="relative z-10 mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center px-6 pb-10 safe-area-bottom">
             <motion.div
               animate={{ scale: isPlaying ? 1 : 0.96 }}
               transition={{ duration: 0.35 }}
