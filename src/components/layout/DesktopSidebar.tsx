@@ -137,7 +137,7 @@ export function DesktopSidebar() {
           />
         </div>
         <p className="mt-2 text-[11px] text-zinc-500">
-          {formatBytes(used)} of {formatBytes(quota)}
+          {formatBytes(used)} / {formatBytes(quota)} B2 · +15 GB Drive
         </p>
       </NavLink>
     </aside>

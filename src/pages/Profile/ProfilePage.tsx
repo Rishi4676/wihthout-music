@@ -45,7 +45,7 @@ export function ProfilePage() {
           <h1 className="truncate font-display text-2xl font-semibold text-white">{name}</h1>
           <p className="truncate text-xs text-zinc-400">{user?.email}</p>
           <p className="mt-1 text-xs text-violet-300">
-            {songs.length} tracks · {formatBytes(used, 1)} / {formatBytes(quota, 0)}
+            {songs.length} tracks · {formatBytes(used, 1)} / {formatBytes(quota, 0)} B2 · +15 GB Drive
           </p>
         </div>
       </div>
