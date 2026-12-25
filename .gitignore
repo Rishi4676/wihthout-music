@@ -17,3 +17,5 @@ android/local.properties
 *.aab
 *.keystore
 *.jks
+*.p12
+android/app/google-services.json

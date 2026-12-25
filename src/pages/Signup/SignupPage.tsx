@@ -1,13 +1,11 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { Capacitor } from '@capacitor/core';
 import { Loader2, UserPlus } from 'lucide-react';
 import { AuthShell } from '@/pages/Login/AuthShell';
 import { useAuth } from '@/contexts/AuthContext';
 
 export function SignupPage() {
   const { user, signUp, signInWithGoogle, configured } = useAuth();
-  const isNativeApp = Capacitor.isNativePlatform();
   const navigate = useNavigate();
 
   const [fullName, setFullName] = useState('');
@@ -147,29 +145,20 @@ export function SignupPage() {
         </button>
       </form>
 
-      {isNativeApp ? (
-        <div className="mt-5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 text-center text-[11px] leading-relaxed text-zinc-400">
-          Use your email and password inside the Android app. Google Sign-In works directly on{' '}
-          <span className="text-zinc-200">without-music.pages.dev</span>.
-        </div>
-      ) : (
-        <>
-          <div className="my-5 flex items-center gap-3 text-[11px] uppercase tracking-wider text-zinc-600">
-            <div className="h-px flex-1 bg-white/10" />
-            <span>or</span>
-            <div className="h-px flex-1 bg-white/10" />
-          </div>
+      <div className="my-5 flex items-center gap-3 text-[11px] uppercase tracking-wider text-zinc-600">
+        <div className="h-px flex-1 bg-white/10" />
+        <span>or</span>
+        <div className="h-px flex-1 bg-white/10" />
+      </div>
 
-          <button
-            type="button"
-            onClick={() => void handleGoogle()}
-            disabled={busy}
-            className="btn-secondary w-full py-2.5"
-          >
-            Continue with Google
-          </button>
-        </>
-      )}
+      <button
+        type="button"
+        onClick={() => void handleGoogle()}
+        disabled={busy}
+        className="btn-secondary w-full py-2.5"
+      >
+        Continue with Google
+      </button>
 
       <p className="mt-6 text-center text-xs text-zinc-400">
         Already have an account?{' '}

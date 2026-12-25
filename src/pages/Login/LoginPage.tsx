@@ -1,13 +1,11 @@
 import { useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { Capacitor } from '@capacitor/core';
 import { Eye, EyeOff, Loader2, LogIn } from 'lucide-react';
 import { AuthShell } from './AuthShell';
 import { useAuth } from '@/contexts/AuthContext';
 
 export function LoginPage() {
   const { user, signIn, signInWithGoogle, configured } = useAuth();
-  const isNativeApp = Capacitor.isNativePlatform();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || '/';
@@ -120,50 +118,38 @@ export function LoginPage() {
         </button>
       </form>
 
-      {isNativeApp ? (
-        <div className="mt-5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 text-center text-[11px] leading-relaxed text-zinc-400">
-          Created your account with Google on the web? Tap{' '}
-          <Link to="/forgot-password" className="font-medium text-violet-400 hover:text-violet-300">
-            Forgot password?
-          </Link>{' '}
-          once to set a password — all your songs and playlists stay synced.
-        </div>
-      ) : (
-        <>
-          <div className="my-5 flex items-center gap-3 text-[11px] uppercase tracking-wider text-zinc-600">
-            <div className="h-px flex-1 bg-white/10" />
-            <span>or</span>
-            <div className="h-px flex-1 bg-white/10" />
-          </div>
+      <div className="my-5 flex items-center gap-3 text-[11px] uppercase tracking-wider text-zinc-600">
+        <div className="h-px flex-1 bg-white/10" />
+        <span>or</span>
+        <div className="h-px flex-1 bg-white/10" />
+      </div>
 
-          <button
-            type="button"
-            onClick={() => void handleGoogle()}
-            disabled={busy}
-            className="btn-secondary w-full py-2.5"
-          >
-            <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="#EA4335"
-                d="M12 5.04c1.73 0 3.28.6 4.5 1.76l3.38-3.38C17.83 1.48 15.17.4 12 .4 7.36.4 3.35 3.06 1.4 6.94l3.94 3.06C6.28 7.13 8.91 5.04 12 5.04z"
-              />
-              <path
-                fill="#4285F4"
-                d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45c-.28 1.48-1.12 2.74-2.39 3.58l3.7 2.87c2.16-1.99 3.73-4.93 3.73-8.48z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.34 14.01c-.25-.74-.39-1.53-.39-2.35 0-.82.14-1.61.39-2.35L1.4 6.25C.51 8.01 0 9.99 0 11.66c0 1.67.51 3.65 1.4 5.41l3.94-3.06z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 23.6c3.17 0 5.83-1.05 7.77-2.85l-3.7-2.87c-1.05.71-2.4 1.13-4.07 1.13-3.09 0-5.72-2.09-6.66-4.91L1.4 17.16C3.35 21.04 7.36 23.6 12 23.6z"
-              />
-            </svg>
-            Continue with Google
-          </button>
-        </>
-      )}
+      <button
+        type="button"
+        onClick={() => void handleGoogle()}
+        disabled={busy}
+        className="btn-secondary w-full py-2.5"
+      >
+        <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="#EA4335"
+            d="M12 5.04c1.73 0 3.28.6 4.5 1.76l3.38-3.38C17.83 1.48 15.17.4 12 .4 7.36.4 3.35 3.06 1.4 6.94l3.94 3.06C6.28 7.13 8.91 5.04 12 5.04z"
+          />
+          <path
+            fill="#4285F4"
+            d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45c-.28 1.48-1.12 2.74-2.39 3.58l3.7 2.87c2.16-1.99 3.73-4.93 3.73-8.48z"
+          />
+          <path
+            fill="#FBBC05"
+            d="M5.34 14.01c-.25-.74-.39-1.53-.39-2.35 0-.82.14-1.61.39-2.35L1.4 6.25C.51 8.01 0 9.99 0 11.66c0 1.67.51 3.65 1.4 5.41l3.94-3.06z"
+          />
+          <path
+            fill="#34A853"
+            d="M12 23.6c3.17 0 5.83-1.05 7.77-2.85l-3.7-2.87c-1.05.71-2.4 1.13-4.07 1.13-3.09 0-5.72-2.09-6.66-4.91L1.4 17.16C3.35 21.04 7.36 23.6 12 23.6z"
+          />
+        </svg>
+        Continue with Google
+      </button>
 
       <p className="mt-6 text-center text-xs text-zinc-400">
         Don&apos;t have a space yet?{' '}

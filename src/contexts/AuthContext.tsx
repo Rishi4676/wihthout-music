@@ -1,17 +1,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
+  GoogleAuthProvider,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
   updateProfile as firebaseUpdateProfile,
   type User,
 } from 'firebase/auth';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import {
   getFirebaseAuth,
   googleProvider,
@@ -149,13 +152,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signInWithGoogle = useCallback(async () => {
+    const auth = getFirebaseAuth();
     if (Capacitor.isNativePlatform()) {
-      throw new Error(
-        'Google popup sign-in is disabled inside the Android app to avoid the browser redirect error. Please sign in with Email & Password (or tap "Forgot password?" to set a password for your Google email).'
-      );
+      try {
+        const result = await FirebaseAuthentication.signInWithGoogle({
+          useCredentialManager: false,
+        });
+        const idToken = result.credential?.idToken;
+        if (!idToken) {
+          throw new Error('Google sign-in did not return an ID token. Please try again.');
+        }
+        const credential = GoogleAuthProvider.credential(idToken);
+        await signInWithCredential(auth, credential);
+        return;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error || '');
+        if (/cancel/i.test(msg) || /12501/.test(msg)) {
+          throw new Error('Google sign-in was cancelled.');
+        }
+        throw new Error(mapFirebaseAuthError(error));
+      }
     }
     try {
-      const auth = getFirebaseAuth();
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
       throw new Error(mapFirebaseAuthError(error));
@@ -165,6 +183,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     try {
       const auth = getFirebaseAuth();
+      if (Capacitor.isNativePlatform()) {
+        await FirebaseAuthentication.signOut().catch(() => undefined);
+      }
       await firebaseSignOut(auth);
       setProfile(null);
     } catch (error) {
