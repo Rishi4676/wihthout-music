@@ -55,8 +55,8 @@ export const STORAGE_WARNING_THRESHOLDS = {
 export const SOFT_STORAGE_THRESHOLD_BYTES = 9_000_000_000; // 9 GB — no per-file cap below this
 export const AFTER_THRESHOLD_MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB cap after 9 GB used
 export const MAX_AUDIO_FILE_SIZE_BYTES = 9_000_000_000; // Effective hard cap when < 9 GB used
-export const MULTIPART_THRESHOLD_BYTES = 50 * 1024 * 1024; // 50 MB
-export const MULTIPART_CHUNK_BYTES = 10 * 1024 * 1024; // 10 MB parts
+export const MULTIPART_THRESHOLD_BYTES = 25 * 1024 * 1024; // 25 MB (parallel chunks sooner!)
+export const MULTIPART_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MB parts
 export const MAX_ARTWORK_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 export const SUPPORTED_AUDIO_EXTENSIONS = ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus'] as const;

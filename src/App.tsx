@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { ToastProvider } from '@/contexts/ToastContext';
@@ -8,25 +9,28 @@ import { ProtectedRoute } from '@/components/common/ProtectedRoute';
 import { MaintenanceGate } from '@/components/common/MaintenanceGate';
 import { NetworkBanner } from '@/components/common/NetworkBanner';
 import { UpdateChecker } from '@/components/common/UpdateChecker';
-import { DownloadPage } from '@/pages/Download/DownloadPage';
+import { BrandLoader } from '@/components/common/BrandLoader';
 import { AppShell } from '@/components/layout/AppShell';
-import { LoginPage } from '@/pages/Login/LoginPage';
-import { SignupPage } from '@/pages/Signup/SignupPage';
-import { ForgotPasswordPage } from '@/pages/Login/ForgotPasswordPage';
-import { VerifyEmailPage } from '@/pages/Login/VerifyEmailPage';
-import { SetupRequiredPage } from '@/pages/Login/SetupRequiredPage';
 import { HomePage } from '@/pages/Home/HomePage';
-import { LibraryPage } from '@/pages/Library/LibraryPage';
-import { AlbumsPage } from '@/pages/Albums/AlbumsPage';
-import { ArtistsPage } from '@/pages/Artists/ArtistsPage';
-import { GenresPage } from '@/pages/Genres/GenresPage';
-import { PlaylistsPage } from '@/pages/Playlists/PlaylistsPage';
-import { FavoritesPage } from '@/pages/Favorites/FavoritesPage';
-import { HistoryPage } from '@/pages/History/HistoryPage';
-import { UploadPage } from '@/pages/Upload/UploadPage';
-import { StoragePage } from '@/pages/Storage/StoragePage';
-import { SettingsPage } from '@/pages/Settings/SettingsPage';
-import { ProfilePage } from '@/pages/Profile/ProfilePage';
+
+// Lazy-load secondary routes so initial startup & mobile WebView load are significantly faster
+const DownloadPage = lazy(() => import('@/pages/Download/DownloadPage').then((m) => ({ default: m.DownloadPage })));
+const LoginPage = lazy(() => import('@/pages/Login/LoginPage').then((m) => ({ default: m.LoginPage })));
+const SignupPage = lazy(() => import('@/pages/Signup/SignupPage').then((m) => ({ default: m.SignupPage })));
+const ForgotPasswordPage = lazy(() => import('@/pages/Login/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })));
+const VerifyEmailPage = lazy(() => import('@/pages/Login/VerifyEmailPage').then((m) => ({ default: m.VerifyEmailPage })));
+const SetupRequiredPage = lazy(() => import('@/pages/Login/SetupRequiredPage').then((m) => ({ default: m.SetupRequiredPage })));
+const LibraryPage = lazy(() => import('@/pages/Library/LibraryPage').then((m) => ({ default: m.LibraryPage })));
+const AlbumsPage = lazy(() => import('@/pages/Albums/AlbumsPage').then((m) => ({ default: m.AlbumsPage })));
+const ArtistsPage = lazy(() => import('@/pages/Artists/ArtistsPage').then((m) => ({ default: m.ArtistsPage })));
+const GenresPage = lazy(() => import('@/pages/Genres/GenresPage').then((m) => ({ default: m.GenresPage })));
+const PlaylistsPage = lazy(() => import('@/pages/Playlists/PlaylistsPage').then((m) => ({ default: m.PlaylistsPage })));
+const FavoritesPage = lazy(() => import('@/pages/Favorites/FavoritesPage').then((m) => ({ default: m.FavoritesPage })));
+const HistoryPage = lazy(() => import('@/pages/History/HistoryPage').then((m) => ({ default: m.HistoryPage })));
+const UploadPage = lazy(() => import('@/pages/Upload/UploadPage').then((m) => ({ default: m.UploadPage })));
+const StoragePage = lazy(() => import('@/pages/Storage/StoragePage').then((m) => ({ default: m.StoragePage })));
+const SettingsPage = lazy(() => import('@/pages/Settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const ProfilePage = lazy(() => import('@/pages/Profile/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 
 export function App() {
   return (
@@ -39,6 +43,7 @@ export function App() {
                 <NetworkBanner />
                 <MaintenanceGate>
                 <UpdateChecker />
+                <Suspense fallback={<BrandLoader message="Loading..." />}>
                 <Routes>
                   {/* Public / Auth Routes */}
                   <Route path="/download" element={<DownloadPage />} />
@@ -74,6 +79,7 @@ export function App() {
 
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
+                </Suspense>
                 </MaintenanceGate>
               </PlayerProvider>
             </UploadProvider>

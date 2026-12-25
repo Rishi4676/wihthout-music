@@ -21,7 +21,11 @@ import {
   isFirebaseConfigured,
 } from '@/services/firebase/config';
 import { mapFirebaseAuthError } from '@/services/firebase/errors';
-import { clearDriveSession } from '@/services/storage/googleDriveService';
+import {
+  clearDriveActiveToken,
+  flushPendingDriveDeletes,
+  hydrateDriveConnectionFromProfile,
+} from '@/services/storage/googleDriveService';
 import {
   ensureUserProfile,
   subscribeUserProfile,
@@ -104,10 +108,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
 
       // Subscribe & ensure Firestore profile in parallel in the background
+      hydrateDriveConnectionFromProfile(nextUser.uid);
       unsubscribeProfile = subscribeUserProfile(
         nextUser.uid,
         (nextProfile) => {
-          if (nextProfile) setProfile(nextProfile);
+          if (nextProfile) {
+            setProfile(nextProfile);
+            hydrateDriveConnectionFromProfile(nextUser.uid, nextProfile.preferences);
+            void flushPendingDriveDeletes(nextUser.uid);
+          }
         },
         (err) => console.error('Profile subscription error:', err)
       );
@@ -189,7 +198,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (Capacitor.isNativePlatform()) {
         await FirebaseAuthentication.signOut().catch(() => undefined);
       }
-      clearDriveSession();
+      clearDriveActiveToken();
       await firebaseSignOut(auth);
       setProfile(null);
     } catch (error) {

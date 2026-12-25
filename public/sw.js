@@ -1,6 +1,6 @@
 // App-shell-only service worker for PWA installability.
 // IMPORTANT: Never caches audio streams, signed playback URLs, or private API responses.
-const SHELL_CACHE = 'without-shell-v9';
+const SHELL_CACHE = 'without-shell-v10';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -67,4 +67,17 @@ self.addEventListener('fetch', (event) => {
       caches.match(req).then((cached) => cached || fetch(req))
     );
   }
+});
+
+// Focus or reopen WITHOUT when the user taps a background/reminder notification
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) return client.focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow('/');
+    })
+  );
 });

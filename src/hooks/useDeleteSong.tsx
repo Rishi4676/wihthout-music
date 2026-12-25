@@ -13,7 +13,8 @@ import type { Song } from '@/types';
 /**
  * Optimistic instant-delete confirmation flow:
  * Removes the song from the UI immediately (0 ms perceived wait), then deletes
- * audio + artwork + Firestore record in the background (restoring cleanly if it fails).
+ * audio + artwork + Firestore record silently in the background (never prompting login!).
+ * Restores cleanly if the primary cloud/Firestore delete genuinely fails.
  */
 export function useDeleteSong(onDeleted?: (song: Song) => void) {
   const { user, getIdToken } = useAuth();
@@ -40,16 +41,28 @@ export function useDeleteSong(onDeleted?: (song: Song) => void) {
       `"${songToDelete.title}" removed instantly.`
     );
 
-    // 2. Delete from cloud storage & Firestore in the background
+    // 2. Delete silently in the background (zero login prompts!)
     void (async () => {
       try {
         if (isDrive) {
-          const ops: Array<Promise<unknown>> = [deleteFileFromGoogleDrive(songToDelete.r2ObjectKey)];
+          // Drive file delete uses silent token or queues automatically if expired/offline.
+          const driveOps: Array<Promise<unknown>> = [
+            deleteFileFromGoogleDrive(songToDelete.r2ObjectKey, user?.uid),
+          ];
           if (songToDelete.artworkObjectKey && isGdriveKey(songToDelete.artworkObjectKey)) {
-            ops.push(deleteFileFromGoogleDrive(songToDelete.artworkObjectKey).catch(() => undefined));
+            driveOps.push(
+              deleteFileFromGoogleDrive(songToDelete.artworkObjectKey, user?.uid).catch(() => undefined)
+            );
           }
-          if (user) ops.push(deleteGdriveSongDoc(user.uid, songToDelete.songId));
-          await Promise.allSettled(ops);
+          // Primary record deletion in Firestore
+          if (user) {
+            await Promise.all([
+              deleteGdriveSongDoc(user.uid, songToDelete.songId),
+              Promise.allSettled(driveOps),
+            ]);
+          } else {
+            await Promise.allSettled(driveOps);
+          }
         } else {
           await deleteSongRemote(getIdToken, songToDelete.songId);
         }
@@ -57,7 +70,9 @@ export function useDeleteSong(onDeleted?: (song: Song) => void) {
         restoreSong(songToDelete);
         toast.error(
           'Could not finish deleting',
-          err instanceof Error ? err.message : `"${songToDelete.title}" was restored — check your internet.`
+          err instanceof Error
+            ? err.message
+            : `"${songToDelete.title}" was restored — check your internet.`
         );
       }
     })();

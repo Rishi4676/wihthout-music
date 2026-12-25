@@ -98,6 +98,27 @@ export async function requestMultipartPartUrl(
   });
 }
 
+export async function requestBatchMultipartPartUrls(
+  getIdToken: (force?: boolean) => Promise<string>,
+  payload: { objectKey: string; uploadId: string; partNumbers: number[] }
+): Promise<Record<number, string>> {
+  const res = await apiRequest<{ urls: Record<string, string> }>(
+    '/v1/uploads/multipart/batch-part-urls',
+    getIdToken,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+  const map: Record<number, string> = {};
+  if (res?.urls) {
+    for (const [k, v] of Object.entries(res.urls)) {
+      map[Number(k)] = v;
+    }
+  }
+  return map;
+}
+
 export async function completeMultipartUpload(
   getIdToken: (force?: boolean) => Promise<string>,
   payload: {

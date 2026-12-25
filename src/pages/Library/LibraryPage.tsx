@@ -16,12 +16,16 @@ import { usePlayer } from '@/contexts/PlayerContext';
 import { useToast } from '@/contexts/ToastContext';
 import { toggleSongFavorite } from '@/services/firestore/db';
 import { deleteSongRemote } from '@/services/storage/apiClient';
+import { deleteFileFromGoogleDrive, isGdriveKey } from '@/services/storage/googleDriveService';
+import { deleteGdriveSongDoc } from '@/services/firestore/db';
+import { invalidateStreamUrl } from '@/services/music/streamUrlCache';
 import { SongCard } from '@/components/music/SongCard';
 import { SongRow } from '@/components/music/SongRow';
 import { EditSongModal } from '@/components/music/EditSongModal';
 import { AddToPlaylistModal } from '@/components/music/AddToPlaylistModal';
 import { ConfirmModal } from '@/components/common/ConfirmModal';
 import { EmptyState } from '@/components/common/EmptyState';
+import { useDeleteSong } from '@/hooks/useDeleteSong';
 import type { Song, SortOption } from '@/types';
 
 interface LibraryPageProps {
@@ -30,9 +34,10 @@ interface LibraryPageProps {
 
 export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
   const { user, getIdToken } = useAuth();
-  const { songs, genres, history, loading } = useLibrary();
+  const { songs, genres, history, loading, removeSongOptimistically, restoreSong } = useLibrary();
   const { playSong, currentSong, stopPlayback } = usePlayer();
   const toast = useToast();
+  const { requestDelete, deleteModal } = useDeleteSong();
 
   const [queryText, setQueryText] = useState('');
   const [selectedGenre, setSelectedGenre] = useState<string>('all');
@@ -40,7 +45,6 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
   const [view, setView] = useState<'list' | 'grid'>('list');
   const [editingSong, setEditingSong] = useState<Song | null>(null);
   const [playlistSong, setPlaylistSong] = useState<Song | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<Song | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -88,40 +92,57 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    try {
-      await deleteSongRemote(getIdToken, deleteTarget.songId);
-      if (currentSong?.songId === deleteTarget.songId) stopPlayback();
-      toast.success('Deleted from cloud', `"${deleteTarget.title}" removed from cloud storage and your library.`);
-      setDeleteTarget(null);
-    } catch (err) {
-      toast.error('Delete failed', err instanceof Error ? err.message : undefined);
-    } finally {
-      setDeleting(false);
-    }
-  };
-
   const handleBulkDelete = async () => {
     if (selectedIds.size === 0) return;
     setDeleting(true);
-    let ok = 0;
-    let fail = 0;
-    for (const songId of selectedIds) {
-      try {
-        await deleteSongRemote(getIdToken, songId);
-        if (currentSong?.songId === songId) stopPlayback();
-        ok += 1;
-      } catch {
-        fail += 1;
-      }
+    const targets = Array.from(selectedIds)
+      .map((id) => songs.find((s) => s.songId === id))
+      .filter((s): s is Song => Boolean(s));
+
+    // Optimistically remove all selected songs immediately
+    for (const song of targets) {
+      invalidateStreamUrl(song.songId);
+      if (currentSong?.songId === song.songId) stopPlayback();
+      removeSongOptimistically(song.songId);
     }
-    setDeleting(false);
+
     setBulkDeleteOpen(false);
     setSelectedIds(new Set());
+    setDeleting(false);
+
+    // Execute remote deletions in parallel silently (never prompts login!)
+    const results = await Promise.allSettled(
+      targets.map(async (song) => {
+        const isDrive = song.storageProvider === 'gdrive' || isGdriveKey(song.r2ObjectKey);
+        if (isDrive) {
+          const driveOps: Array<Promise<unknown>> = [
+            deleteFileFromGoogleDrive(song.r2ObjectKey, user?.uid),
+          ];
+          if (song.artworkObjectKey && isGdriveKey(song.artworkObjectKey)) {
+            driveOps.push(
+              deleteFileFromGoogleDrive(song.artworkObjectKey, user?.uid).catch(() => undefined)
+            );
+          }
+          if (user) await deleteGdriveSongDoc(user.uid, song.songId);
+          await Promise.allSettled(driveOps);
+        } else {
+          await deleteSongRemote(getIdToken, song.songId);
+        }
+      })
+    );
+
+    let ok = 0;
+    let fail = 0;
+    results.forEach((res, idx) => {
+      if (res.status === 'fulfilled') ok += 1;
+      else {
+        fail += 1;
+        restoreSong(targets[idx]);
+      }
+    });
+
     if (fail === 0) toast.success(`Deleted ${ok} track${ok === 1 ? '' : 's'}`);
-    else toast.warning(`Deleted ${ok}, failed ${fail}`);
+    else toast.warning(`Deleted ${ok}, restored ${fail} failed`);
   };
 
   const toggleSelect = (songId: string) => {
@@ -317,7 +338,7 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
               onFavorite={handleFavorite}
               onEdit={setEditingSong}
               onAddToPlaylist={setPlaylistSong}
-              onDelete={setDeleteTarget}
+              onDelete={requestDelete}
               selected={selectedIds.has(song.songId)}
               onToggleSelect={mode === 'songs' ? toggleSelect : undefined}
             />
@@ -328,16 +349,7 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
       <EditSongModal song={editingSong} onClose={() => setEditingSong(null)} />
       <AddToPlaylistModal song={playlistSong} onClose={() => setPlaylistSong(null)} />
 
-      <ConfirmModal
-        open={Boolean(deleteTarget)}
-        title="Delete track from cloud?"
-        description={`"${deleteTarget?.title}" will be permanently removed from private cloud storage and your library. This cannot be undone.`}
-        confirmLabel="Delete Permanently"
-        destructive
-        busy={deleting}
-        onConfirm={() => void handleConfirmDelete()}
-        onCancel={() => setDeleteTarget(null)}
-      />
+      {deleteModal}
 
       <ConfirmModal
         open={bulkDeleteOpen}

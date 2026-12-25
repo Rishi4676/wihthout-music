@@ -4,6 +4,7 @@ import {
   authorizeUpload,
   completeMultipartUpload,
   confirmUpload,
+  requestBatchMultipartPartUrls,
   requestMultipartPartUrl,
 } from './apiClient';
 import { MULTIPART_CHUNK_BYTES } from '@/utils/constants';
@@ -11,16 +12,16 @@ import { resolveAudioMimeType } from '@/utils/audioValidation';
 
 export interface UploadExecutionCallbacks {
   onStatus: (status: 'authorizing' | 'uploading' | 'verifying') => void;
-  onProgress: (uploadedBytes: number, totalBytes: number) => void;
+  onProgress: (uploadedBytes: number, totalBytes: number, speedBps?: number) => void;
 }
 
 export interface UploadAbortHandle {
   abort: () => void;
 }
 
-const MULTIPART_CONCURRENCY = 3;
+const MULTIPART_CONCURRENCY = 5;
 const PART_MAX_RETRIES = 2;
-const PROGRESS_THROTTLE_MS = 150;
+const PROGRESS_THROTTLE_MS = 140;
 
 function putBlobWithProgress(
   url: string,
@@ -106,12 +107,23 @@ export function executeSongUpload(params: {
   const activeXhrs = new Set<XMLHttpRequest>();
   let activeMultipart: { objectKey: string; uploadId: string } | null = null;
   let lastProgressEmit = 0;
+  let lastSampleTime = Date.now();
+  let lastSampleBytes = 0;
+  let smoothedSpeed = 0;
 
   const emitProgressThrottled = (loaded: number, total: number, force = false) => {
     const now = Date.now();
     if (force || now - lastProgressEmit >= PROGRESS_THROTTLE_MS || loaded >= total) {
+      const dtSec = Math.max(0.05, (now - lastSampleTime) / 1000);
+      const dBytes = Math.max(0, loaded - lastSampleBytes);
+      if (dtSec >= 0.25 || force) {
+        const instantSpeed = dBytes / dtSec;
+        smoothedSpeed = smoothedSpeed > 0 ? smoothedSpeed * 0.65 + instantSpeed * 0.35 : instantSpeed;
+        lastSampleTime = now;
+        lastSampleBytes = loaded;
+      }
       lastProgressEmit = now;
-      params.callbacks.onProgress(loaded, total);
+      params.callbacks.onProgress(loaded, total, smoothedSpeed);
     }
   };
 
@@ -155,6 +167,8 @@ export function executeSongUpload(params: {
 
     throwIfCanceled();
     params.callbacks.onStatus('uploading');
+    lastSampleTime = Date.now();
+    lastSampleBytes = 0;
 
     // Upload artwork in PARALLEL with audio so large files start instantly
     const artworkPromise: Promise<string | null> =
@@ -185,6 +199,23 @@ export function executeSongUpload(params: {
       const totalParts = auth.totalParts || Math.ceil(params.file.size / partSize);
       activeMultipart = { objectKey: auth.objectKey, uploadId: auth.uploadId };
 
+      // Pre-sign ALL part URLs in 1 batch request (eliminates sequential round trips per chunk!)
+      const partNumbers = Array.from({ length: totalParts }, (_, i) => i + 1);
+      const batchUrls: Record<number, string> = {};
+      try {
+        for (let i = 0; i < partNumbers.length; i += 100) {
+          const slice = partNumbers.slice(i, i + 100);
+          const signed = await requestBatchMultipartPartUrls(params.getIdToken, {
+            objectKey: auth.objectKey,
+            uploadId: auth.uploadId,
+            partNumbers: slice,
+          });
+          Object.assign(batchUrls, signed);
+        }
+      } catch {
+        // Fallback gracefully to per-part URL signing if older Worker is deployed
+      }
+
       const partLoaded = new Array<number>(totalParts).fill(0);
       const completedParts: Array<{ partNumber: number; etag: string }> = [];
       let nextPartIndex = 1;
@@ -203,14 +234,18 @@ export function executeSongUpload(params: {
         for (let attempt = 0; attempt <= PART_MAX_RETRIES; attempt += 1) {
           throwIfCanceled();
           try {
-            const partAuth = await requestMultipartPartUrl(params.getIdToken, {
-              objectKey: auth.objectKey,
-              uploadId: auth.uploadId!,
-              partNumber,
-            });
+            let partUrl = attempt === 0 ? batchUrls[partNumber] : undefined;
+            if (!partUrl) {
+              const partAuth = await requestMultipartPartUrl(params.getIdToken, {
+                objectKey: auth.objectKey,
+                uploadId: auth.uploadId!,
+                partNumber,
+              });
+              partUrl = partAuth.uploadUrl;
+            }
 
             const { etag } = await putBlobWithProgress(
-              partAuth.uploadUrl,
+              partUrl,
               chunk,
               {},
               (loaded) => {
@@ -236,7 +271,7 @@ export function executeSongUpload(params: {
             lastErr = err;
             partLoaded[partNumber - 1] = 0;
             if (attempt < PART_MAX_RETRIES) {
-              await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+              await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
             }
           }
         }

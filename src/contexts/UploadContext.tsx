@@ -70,6 +70,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const [qualityPreset, setQualityPresetState] = useState<OptimizationPreset>(loadPreset);
   const [storageTarget, setStorageTargetState] = useState<StorageProviderType>(loadStorageTarget);
   const abortHandles = useRef<Map<string, UploadAbortHandle>>(new Map());
+  const artworkCheckedRef = useRef<Set<string>>(new Set());
   const tasksRef = useRef<UploadTask[]>([]);
   tasksRef.current = tasks;
 
@@ -135,6 +136,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             if (duration > 0) patchTask(task.id, { duration });
           });
           void extractEmbeddedArtwork(task.file).then((artwork) => {
+            artworkCheckedRef.current.add(task.id);
             if (artwork) {
               patchTask(task.id, { artworkFile: artwork });
             }
@@ -184,8 +186,9 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       let artworkToUpload = task.artworkFile;
       let optimizationNote: string | null = null;
 
-      // Guarantee embedded cover art finishes extracting before upload starts (even on instant clicks)
-      if (!artworkToUpload) {
+      // Guarantee embedded cover art finishes extracting once before upload starts
+      if (!artworkToUpload && !artworkCheckedRef.current.has(id)) {
+        artworkCheckedRef.current.add(id);
         artworkToUpload = await extractEmbeddedArtwork(task.file).catch(() => null);
         if (artworkToUpload) {
           patchTask(id, { artworkFile: artworkToUpload });
@@ -224,34 +227,56 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           patchTask(id, { status: 'error', error: 'Please sign in before uploading.' });
           return;
         }
+        let sampleTime = Date.now();
+        let sampleBytes = 0;
+        let smoothedSpeed = 0;
+
         const { promise: drivePromise, abort } = uploadFileToGoogleDrive({
           file: fileToUpload,
           displayName: `${(task.title.trim() || task.file.name).replace(/[/\\:*?"<>|]+/g, ' ')}__${Date.now()}.${
             fileToUpload.name.split('.').pop() || 'mp3'
           }`,
           onProgress: (loaded, total) => {
+            const now = Date.now();
+            const dtSec = Math.max(0.05, (now - sampleTime) / 1000);
+            if (dtSec >= 0.25 || loaded >= total) {
+              const inst = Math.max(0, loaded - sampleBytes) / dtSec;
+              smoothedSpeed = smoothedSpeed > 0 ? smoothedSpeed * 0.65 + inst * 0.35 : inst;
+              sampleTime = now;
+              sampleBytes = loaded;
+            }
             const pct = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0;
-            patchTask(id, { status: 'uploading', uploadedBytes: loaded, totalBytes: total, progress: pct });
+            patchTask(id, {
+              status: 'uploading',
+              uploadedBytes: loaded,
+              totalBytes: total,
+              progress: pct,
+              speedBps: smoothedSpeed,
+            });
           },
         });
-        abortHandles.current.set(id, { abort });
+        // Upload cover art IN PARALLEL with audio (single-request multipart upload!)
+        const artHandle = artworkToUpload
+          ? uploadFileToGoogleDrive({
+              file: artworkToUpload,
+              displayName: `cover_${Date.now()}.jpg`,
+            })
+          : null;
+        abortHandles.current.set(id, {
+          abort: () => {
+            abort();
+            artHandle?.abort();
+          },
+        });
 
         try {
           patchTask(id, { status: 'uploading' });
-          const uploaded = await drivePromise;
-          let artworkObjectKey: string | null = null;
-          if (artworkToUpload) {
-            try {
-              const artRes = await uploadFileToGoogleDrive({
-                file: artworkToUpload,
-                displayName: `cover_${Date.now()}.jpg`,
-              }).promise;
-              artworkObjectKey = `${GDRIVE_PREFIX}${artRes.fileId}`;
-            } catch {
-              artworkObjectKey = null;
-            }
-          }
-          patchTask(id, { status: 'verifying' });
+          const [uploaded, artResult] = await Promise.all([
+            drivePromise,
+            artHandle ? artHandle.promise.catch(() => null) : Promise.resolve(null),
+          ]);
+          const artworkObjectKey = artResult ? `${GDRIVE_PREFIX}${artResult.fileId}` : null;
+          patchTask(id, { status: 'verifying', speedBps: undefined });
           const songId = `gd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           const now = Date.now();
           const songDoc: Song = {
@@ -277,6 +302,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             progress: 100,
             uploadedBytes: uploaded.fileSize,
             totalBytes: uploaded.fileSize,
+            speedBps: undefined,
             songId,
             optimizationNote,
             error: null,
@@ -286,12 +312,13 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             `"${task.title}" is stored in your private 15 GB Drive folder.`
           );
         } catch (err) {
+          artHandle?.abort();
           abortHandles.current.delete(id);
           if (err instanceof Error && err.name === 'AbortError') {
-            patchTask(id, { status: 'canceled', error: 'Upload canceled by user.' });
+            patchTask(id, { status: 'canceled', speedBps: undefined, error: 'Upload canceled by user.' });
           } else {
             const message = err instanceof Error ? err.message : 'Google Drive upload failed.';
-            patchTask(id, { status: 'error', error: message });
+            patchTask(id, { status: 'error', speedBps: undefined, error: message });
             toast.error(`Upload failed: ${task.title}`, message);
           }
         }
@@ -309,9 +336,9 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         getIdToken,
         callbacks: {
           onStatus: (status) => patchTask(id, { status }),
-          onProgress: (loaded, total) => {
+          onProgress: (loaded, total, speedBps) => {
             const pct = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0;
-            patchTask(id, { uploadedBytes: loaded, totalBytes: total, progress: pct });
+            patchTask(id, { uploadedBytes: loaded, totalBytes: total, progress: pct, speedBps });
           },
         },
       });
@@ -353,7 +380,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const startAllQueued = useCallback(async () => {
     const queued = tasksRef.current.filter((t) => t.status === 'queued');
     let nextIdx = 0;
-    const workers = Array.from({ length: Math.min(2, queued.length) }, async () => {
+    const workers = Array.from({ length: Math.min(3, queued.length) }, async () => {
       while (nextIdx < queued.length) {
         const task = queued[nextIdx++];
         if (task) await startUpload(task.id);
@@ -399,6 +426,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       abortHandles.current.delete(id);
     }
     setTasks((prev) => prev.filter((t) => t.id !== id));
+    artworkCheckedRef.current.delete(id);
   }, []);
 
   const clearCompleted = useCallback(() => {

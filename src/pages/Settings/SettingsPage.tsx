@@ -24,7 +24,11 @@ import { useToast } from '@/contexts/ToastContext';
 import {
   analyzeUserMoodProfile,
   areRemindersEnabled,
+  COMEBACK_DELAY_OPTIONS,
+  getComebackDelayMinutes,
+  sendTestAfterCloseNotification,
   sendTestMoodNotification,
+  setComebackDelayMinutes,
   setRemindersEnabled,
   syncDailyMusicReminders,
 } from '@/services/notifications/musicReminders';
@@ -63,8 +67,10 @@ export function SettingsPage() {
     }
   });
   const [dailyReminders, setDailyReminders] = useState(() => areRemindersEnabled());
+  const [comebackDelay, setComebackDelay] = useState(() => getComebackDelayMinutes());
   const moodProfile = useMemo(() => analyzeUserMoodProfile(history, songs), [history, songs]);
   const [testingNotify, setTestingNotify] = useState(false);
+  const [testingAfterClose, setTestingAfterClose] = useState(false);
   const [sleepOpen, setSleepOpen] = useState(false);
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [dupOpen, setDupOpen] = useState(false);
@@ -118,18 +124,32 @@ export function SettingsPage() {
   const toggleDailyReminders = async (checked: boolean) => {
     setDailyReminders(checked);
     setRemindersEnabled(checked);
-    const ok = await syncDailyMusicReminders(history, songs, checked);
+    const ok = await syncDailyMusicReminders(history, songs, checked, true);
     if (checked) {
       if (ok) {
         toast.success(
           'Daily mood reminders ON',
-          `Detected mood: ${moodProfile.moodLabel}. Morning, afternoon, evening & night vibes scheduled.`
+          `Detected mood: ${moodProfile.moodLabel}. Fires even when the app is closed.`
         );
       } else {
-        toast.info('Reminders enabled', 'Allow notifications in your device settings to receive daily music alerts.');
+        toast.info('Reminders enabled', 'Allow notifications in your device settings to receive music alerts.');
       }
     } else {
       toast.info('Daily reminders turned off');
+    }
+  };
+
+  const handleComebackDelayChange = (minutes: number) => {
+    setComebackDelay(minutes);
+    setComebackDelayMinutes(minutes);
+    if (minutes === 0) {
+      toast.info('After-close reminder off');
+    } else {
+      const label = COMEBACK_DELAY_OPTIONS.find((o) => o.minutes === minutes)?.label || `${minutes} min`;
+      toast.success(
+        'After-close reminder updated',
+        `You will be gently reminded to listen ${label} after closing the app.`
+      );
     }
   };
 
@@ -144,6 +164,23 @@ export function SettingsPage() {
       }
     } finally {
       setTestingNotify(false);
+    }
+  };
+
+  const handleTestAfterClose = async () => {
+    setTestingAfterClose(true);
+    try {
+      const res = await sendTestAfterCloseNotification(history, songs);
+      if (res.sent) {
+        toast.success(
+          'Close the app now!',
+          'Your reminder notification will arrive in 10 seconds even after closing WITHOUT.'
+        );
+      } else {
+        toast.info('Allow notifications first', 'Enable notifications in your device settings.');
+      }
+    } finally {
+      setTestingAfterClose(false);
     }
   };
 
@@ -285,18 +322,46 @@ export function SettingsPage() {
               className="h-4 w-4 accent-violet-500"
             />
           </label>
-          <div className="flex items-center justify-between gap-3 border-t border-white/[0.05] pt-2.5 text-[11px] text-zinc-500">
-            <span>
-              Adapts morning, afternoon, evening &amp; night messages to your listening mood.
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleTestMoodNotification()}
-              disabled={testingNotify}
-              className="btn-secondary shrink-0 py-1 px-2.5 text-[11px]"
-            >
-              {testingNotify ? 'Sending...' : 'Test Alert'}
-            </button>
+          <div className="flex flex-col gap-2.5 border-t border-white/[0.05] pt-2.5 text-[11px] text-zinc-400">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>Remind to listen after closing app:</span>
+              <select
+                value={comebackDelay}
+                onChange={(e) => handleComebackDelayChange(Number(e.target.value))}
+                disabled={!dailyReminders}
+                className="rounded-lg border border-white/10 bg-charcoal px-2.5 py-1 text-[11px] text-white outline-none focus:border-violet-400 disabled:opacity-50"
+                aria-label="Remind after closing app"
+              >
+                {COMEBACK_DELAY_OPTIONS.map((opt) => (
+                  <option key={opt.minutes} value={opt.minutes} className="bg-charcoal">
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-zinc-500">
+                Fires even when WITHOUT is completely closed.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleTestAfterClose()}
+                  disabled={testingAfterClose}
+                  className="btn-secondary shrink-0 py-1 px-2.5 text-[11px]"
+                >
+                  {testingAfterClose ? 'Scheduled...' : 'Test Closed (10s)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleTestMoodNotification()}
+                  disabled={testingNotify}
+                  className="btn-secondary shrink-0 py-1 px-2.5 text-[11px]"
+                >
+                  {testingNotify ? 'Sending...' : 'Test Alert'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 

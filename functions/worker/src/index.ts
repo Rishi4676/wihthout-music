@@ -31,8 +31,8 @@ import {
 } from './r2/signing';
 import { type Env, getConfigNumber, HttpError } from './types';
 
-const MULTIPART_THRESHOLD_BYTES = 50 * 1024 * 1024; // 50 MB
-const MULTIPART_PART_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MULTIPART_THRESHOLD_BYTES = 25 * 1024 * 1024; // 25 MB
+const MULTIPART_PART_SIZE_BYTES = 8 * 1024 * 1024; // 8 MB
 const SONG_KEY_CACHE_TTL_MS = 5 * 60_000; // 5 min isolate cache for uid:songId -> objectKey
 
 const songKeyCache = new Map<string, { objectKey: string; expiresAt: number }>();
@@ -175,12 +175,15 @@ export default {
           }
         }
 
-        const profile = await getUserDocument(env, user.uid);
+        const [profile, usage, corsResult] = await Promise.all([
+          getUserDocument(env, user.uid),
+          computeUserStorageUsage(env, user.uid),
+          ensureS3BucketCors(env),
+        ]);
         const quota =
           typeof profile?.storageQuota === 'number' && profile.storageQuota > 0
             ? profile.storageQuota
             : defaultQuota;
-        const usage = await computeUserStorageUsage(env, user.uid);
 
         // Dynamic per-file limit: unlimited (< 9 GB used), then max 10 MB per file (>= 9 GB used).
         if (usage.totalBytes >= softThreshold && fileSize > afterThresholdMax) {
@@ -200,7 +203,6 @@ export default {
         }
 
         // Ensure Backblaze B2 allows direct browser presigned PUT/GET/HEAD for ALLOWED_ORIGINS
-        const corsResult = await ensureS3BucketCors(env);
         if (!corsResult.applied && env.STORAGE_PROVIDER?.toLowerCase() !== 'r2') {
           throw new HttpError(
             502,
@@ -283,6 +285,41 @@ export default {
         return jsonResponse({ partNumber, uploadUrl: signed.url, expiresAt: signed.expiresAt }, 200, cors);
       }
 
+      // 2b. POST /v1/uploads/multipart/batch-part-urls
+      // Signs multiple part upload URLs in a single request for maximum parallel upload speed.
+      if (request.method === 'POST' && path === '/v1/uploads/multipart/batch-part-urls') {
+        const body = await parseJson<{
+          objectKey: string;
+          uploadId: string;
+          partNumbers: number[];
+        }>(request);
+
+        assertObjectKeyOwnership(user.uid, body.objectKey);
+        if (!body.uploadId || !Array.isArray(body.partNumbers) || body.partNumbers.length === 0) {
+          throw new HttpError(400, 'Invalid batch multipart request.', 'INVALID_PART');
+        }
+        const validParts = body.partNumbers
+          .map((n) => Number(n))
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= 10000)
+          .slice(0, 100);
+
+        const urls: Record<number, string> = {};
+        await Promise.all(
+          validParts.map(async (partNumber) => {
+            const signed = await createPresignedPartUploadUrl(
+              env,
+              body.objectKey,
+              body.uploadId,
+              partNumber,
+              uploadTtl
+            );
+            urls[partNumber] = signed.url;
+          })
+        );
+
+        return jsonResponse({ urls, expiresAt: Date.now() + uploadTtl * 1000 }, 200, cors);
+      }
+
       // 3. POST /v1/uploads/multipart/complete
       if (request.method === 'POST' && path === '/v1/uploads/multipart/complete') {
         const body = await parseJson<{
@@ -329,7 +366,11 @@ export default {
           assertObjectKeyOwnership(user.uid, body.artworkObjectKey);
         }
 
-        const headObj = await headObject(env, body.objectKey);
+        // Verify audio & artwork in parallel for faster upload confirmation
+        const [headObj, artHead] = await Promise.all([
+          headObject(env, body.objectKey),
+          body.artworkObjectKey ? headObject(env, body.artworkObjectKey) : Promise.resolve(null),
+        ]);
         if (!headObj) {
           throw new HttpError(400, 'Uploaded audio object was not found in private storage.', 'OBJECT_NOT_FOUND');
         }
@@ -340,11 +381,8 @@ export default {
         }
 
         let verifiedArtworkKey: string | null = null;
-        if (body.artworkObjectKey) {
-          const artHead = await headObject(env, body.artworkObjectKey);
-          if (artHead && artHead.size > 0 && artHead.size <= maxArtworkSize) {
-            verifiedArtworkKey = body.artworkObjectKey;
-          }
+        if (body.artworkObjectKey && artHead && artHead.size > 0 && artHead.size <= maxArtworkSize) {
+          verifiedArtworkKey = body.artworkObjectKey;
         }
 
         const cleanMime = (headObj.contentType || body.mimeType || 'audio/mpeg').toLowerCase();

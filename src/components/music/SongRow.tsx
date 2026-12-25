@@ -11,10 +11,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { usePlayer } from '@/contexts/PlayerContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { fetchStreamUrlCached } from '@/services/music/streamUrlCache';
+import { isGdriveKey } from '@/services/storage/googleDriveService';
 import { ArtworkImage } from '@/components/common/ArtworkImage';
 import { formatBytes, formatDuration } from '@/utils/format';
 import { cn } from '@/utils/cn';
@@ -37,7 +38,7 @@ interface SongRowProps {
   extraActions?: React.ReactNode;
 }
 
-export function SongRow({
+export const SongRow = memo(function SongRow({
   song,
   index,
   queueContext,
@@ -60,6 +61,7 @@ export function SongRow({
   const isCurrent = currentSong?.songId === song.songId;
 
   const warmTrack = () => {
+    if (song.storageProvider === 'gdrive' || isGdriveKey(song.r2ObjectKey)) return;
     void fetchStreamUrlCached(song.songId, getIdToken).catch(() => undefined);
   };
 
@@ -332,4 +334,4 @@ export function SongRow({
       </div>
     </div>
   );
-}
+});

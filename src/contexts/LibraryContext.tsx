@@ -1,4 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
+import { LocalNotifications } from '@capacitor/local-notifications';
 import {
   subscribeAlbums,
   subscribeHistory,
@@ -8,7 +11,11 @@ import {
 import { useAuth } from './AuthContext';
 import { clearArtworkUrlCache } from '@/services/storage/artworkCache';
 import { clearStreamUrlCache, prefetchStreamUrls } from '@/services/music/streamUrlCache';
-import { syncDailyMusicReminders } from '@/services/notifications/musicReminders';
+import {
+  cancelComebackReminder,
+  scheduleComebackReminder,
+  syncDailyMusicReminders,
+} from '@/services/notifications/musicReminders';
 import type { Album, HistoryEntry, Playlist, Song } from '@/types';
 
 interface LibraryContextValue {
@@ -36,6 +43,54 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const songsRef = useRef<Song[]>([]);
+  const historyRef = useRef<HistoryEntry[]>([]);
+  songsRef.current = songs;
+  historyRef.current = history;
+
+  // Schedule closed-app "come back & listen" notification when user leaves/closes the app,
+  // and cancel it as soon as they reopen the app.
+  useEffect(() => {
+    void cancelComebackReminder();
+
+    const handleLeave = () => {
+      void scheduleComebackReminder(historyRef.current, songsRef.current);
+    };
+    const handleEnter = () => {
+      void cancelComebackReminder();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') handleLeave();
+      else handleEnter();
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', handleLeave);
+
+    let appStateHandle: { remove: () => Promise<void> } | null = null;
+    let notifActionHandle: { remove: () => Promise<void> } | null = null;
+
+    if (Capacitor.isNativePlatform()) {
+      void CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) handleEnter();
+        else handleLeave();
+      }).then((h) => {
+        appStateHandle = h;
+      });
+      void LocalNotifications.addListener('localNotificationActionPerformed', () => {
+        handleEnter();
+      }).then((h) => {
+        notifActionHandle = h;
+      });
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', handleLeave);
+      void appStateHandle?.remove();
+      void notifActionHandle?.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (!configured || !user) {
@@ -65,12 +120,13 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         latestSongs = data;
         setSongs(data);
         markLoaded();
-        // Pre-sign the first 15 songs in 1 batch request (zero audio bytes downloaded)
-        if (data.length > 0) {
-          void prefetchStreamUrls(
-            data.slice(0, 15).map((s) => s.songId),
-            getIdToken
-          );
+        // Pre-sign the first 15 B2 songs in 1 batch request (zero audio bytes downloaded)
+        const b2Ids = data
+          .filter((s) => s.storageProvider !== 'gdrive' && !s.r2ObjectKey.startsWith('gdrive:'))
+          .slice(0, 15)
+          .map((s) => s.songId);
+        if (b2Ids.length > 0) {
+          void prefetchStreamUrls(b2Ids, getIdToken);
         }
       },
       (err) => {
@@ -97,7 +153,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       user.uid,
       (data) => {
         setHistory(data);
-        void syncDailyMusicReminders(data, latestSongs, true);
+        // Throttled internally (every 30 min) so playback updates never cancel pending comeback alarms
+        void syncDailyMusicReminders(data, latestSongs, false);
       },
       (err) => console.warn('History error:', err)
     );

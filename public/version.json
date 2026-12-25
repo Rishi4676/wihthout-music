@@ -1,16 +1,17 @@
 {
-  "versionCode": 13,
-  "versionName": "1.9.0",
+  "versionCode": 14,
+  "versionName": "1.10.0",
   "title": "Update and enjoy the music!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": false,
   "features": [
-    "3× faster large file uploads (parallel multipart chunks + auto-retry)",
-    "Smooth, lag-free UI during huge uploads (throttled progress updates)",
-    "2 songs upload simultaneously with parallel artwork uploading",
-    "Mood-aware daily notifications & in-app updater (no Chrome!)",
-    "Smart 'No Internet' popup & instant 0 ms song delete"
+    "No more login prompts when deleting songs (instant silent deletion)",
+    "Connect Google Drive once — stays connected silently with auto-refresh",
+    "Closed-app & after-close music reminder notifications (works even when killed!)",
+    "Instant update message alerts when a new version is pushed (open or closed!)",
+    "Blazing fast uploads: 5× parallel chunks, batch URLs, live MB/s & ETA",
+    "Faster startup with lazy route loading & smoother 60fps library scrolling"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }

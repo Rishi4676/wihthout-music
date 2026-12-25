@@ -3,6 +3,9 @@ export interface UserPreferences {
   autoplay: boolean;
   rememberPosition: boolean;
   defaultView: 'grid' | 'list';
+  driveConnected?: boolean;
+  driveEmail?: string | null;
+  driveFolderId?: string | null;
 }
 
 export interface UserProfile {
@@ -104,6 +107,7 @@ export interface UploadTask {
   progress: number;
   uploadedBytes: number;
   totalBytes: number;
+  speedBps?: number;
   error: string | null;
   duplicateWarning: string | null;
   optimizationNote?: string | null;

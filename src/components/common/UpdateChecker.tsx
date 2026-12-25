@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { CheckCircle2, Download, Loader2, RefreshCw, Sparkles, X } from 'lucide-react';
 import { WithoutLogo } from './WithoutLogo';
 import { usePlayer } from '@/contexts/PlayerContext';
+import { useToast } from '@/contexts/ToastContext';
+import { notifyUpdateAvailable } from '@/services/notifications/musicReminders';
 import { WithoutUpdater } from '@/services/update/nativeUpdaterPlugin';
 import { formatBytes } from '@/utils/format';
 
@@ -24,6 +26,9 @@ const CHECK_INTERVAL_MS = 15 * 60_000;
 
 export function UpdateChecker() {
   const { stopPlayback } = usePlayer();
+  const toast = useToast();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   const [apkUpdate, setApkUpdate] = useState<RemoteVersion | null>(null);
   const [webUpdateReady, setWebUpdateReady] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -58,6 +63,19 @@ export function UpdateChecker() {
           if (remote.forceUpdate) stopPlayback();
           setApkUpdate(remote);
           setDismissed(false);
+
+          const headline = `New Update · v${remote.versionName}`;
+          const summary =
+            remote.features?.[0] ||
+            remote.notes ||
+            'Tap to update right inside WITHOUT — no browser, no uninstall needed.';
+          void notifyUpdateAvailable({
+            versionKey: `apk-${remote.versionCode}`,
+            title: headline,
+            body: `${remote.title || 'Update and enjoy the music!'} ${summary}`,
+          }).then((sent) => {
+            if (sent) toastRef.current.info(headline, summary);
+          });
         }
       } catch {
         // Silent — never break playback when offline
@@ -92,7 +110,15 @@ export function UpdateChecker() {
     }
 
     let registrationRef: ServiceWorkerRegistration | null = null;
-    const onControllerChange = () => setWebUpdateReady(true);
+    const onControllerChange = () => {
+      setWebUpdateReady(true);
+      void notifyUpdateAvailable({
+        versionKey: `web-${new Date().toISOString().slice(0, 13)}`,
+        title: 'WITHOUT Web Update Ready',
+        body: 'A new update has been pushed! Tap to refresh and enjoy the latest features.',
+      });
+      toastRef.current.info('New update ready', 'Refresh to load the latest WITHOUT.');
+    };
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
 
     void navigator.serviceWorker.getRegistration().then((reg) => {
@@ -105,6 +131,12 @@ export function UpdateChecker() {
         sw.addEventListener('statechange', () => {
           if (sw.state === 'installed' && navigator.serviceWorker.controller) {
             setWebUpdateReady(true);
+            void notifyUpdateAvailable({
+              versionKey: `web-${new Date().toISOString().slice(0, 13)}`,
+              title: 'WITHOUT Web Update Ready',
+              body: 'A new update has been pushed! Tap to refresh and enjoy the latest features.',
+            });
+            toastRef.current.info('New update ready', 'Refresh to load the latest WITHOUT.');
           }
         });
       });

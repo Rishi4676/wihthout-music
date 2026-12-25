@@ -3,8 +3,30 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import type { HistoryEntry, Song } from '@/types';
 
 const REMINDER_KEY = 'without_daily_reminders_v1';
+const COMEBACK_DELAY_KEY = 'without_comeback_delay_mins_v1';
 const LAST_WEB_NOTIFY_KEY = 'without_last_web_reminder_slot';
 const CHANNEL_ID = 'without-mood';
+const UPDATE_CHANNEL_ID = 'without-updates';
+const SMALL_ICON = 'ic_stat_without';
+const ICON_COLOR = '#8B5CF6';
+
+const DAILY_IDS = [9001, 9002, 9003, 9004, 9005];
+const COMEBACK_ID = 9010;
+const UPDATE_NOTIFY_ID = 9100;
+const TEST_INSTANT_ID = 9099;
+const TEST_AFTER_CLOSE_ID = 9098;
+const LAST_NOTIFIED_UPDATE_KEY = 'without_notified_update_version_v1';
+const SYNC_THROTTLE_MS = 30 * 60_000;
+
+let lastDailySyncAt = 0;
+
+export const COMEBACK_DELAY_OPTIONS = [
+  { label: 'Off', minutes: 0 },
+  { label: '30 min', minutes: 30 },
+  { label: '1 hr', minutes: 60 },
+  { label: '2 hrs', minutes: 120 },
+  { label: '4 hrs', minutes: 240 },
+] as const;
 
 export interface UserMoodProfile {
   peakHour: number | null;
@@ -35,9 +57,25 @@ export function setRemindersEnabled(enabled: boolean): void {
   }
 }
 
-/**
- * Backward-compatible helper returning only the predicted peak hour.
- */
+export function getComebackDelayMinutes(): number {
+  try {
+    const raw = localStorage.getItem(COMEBACK_DELAY_KEY);
+    if (raw === null) return 60; // Default: remind 1 hour after closing the app
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : 60;
+  } catch {
+    return 60;
+  }
+}
+
+export function setComebackDelayMinutes(minutes: number): void {
+  try {
+    localStorage.setItem(COMEBACK_DELAY_KEY, String(Math.max(0, Math.round(minutes))));
+  } catch {
+    // Ignore
+  }
+}
+
 export function predictPeakListeningHour(history: HistoryEntry[]): number | null {
   return analyzeUserMoodProfile(history, []).peakHour;
 }
@@ -46,7 +84,7 @@ export function predictPeakListeningHour(history: HistoryEntry[]): number | null
  * Analyzes the user's REAL listening history + library to understand:
  * - What hour they usually press play (peakHour)
  * - Their favorite genre, artist, and most-played track
- * - Their inferred listening mood (Calm / Energetic / Night Owl / Reflective / Balanced)
+ * - Their inferred listening mood
  * - How many days since their last listening session
  */
 export function analyzeUserMoodProfile(
@@ -86,7 +124,6 @@ export function analyzeUserMoodProfile(
     }
   }
 
-  // Fallback to library composition if history is still small
   if (genreWeights.size === 0 && songs.length > 0) {
     for (const s of songs) {
       if (s.genre && s.genre !== 'Other') {
@@ -187,27 +224,19 @@ function buildPersonalizedMessages(profile: UserMoodProfile, daySeed: number) {
     `Your daily ${genreHint}window is here — step into WITHOUT and enjoy.`,
   ];
 
+  const comebackPool = [
+    `Miss the vibe? Tap to continue listening to ${songHint}${artistHint}.`,
+    `Time for a quick music break — your ${moodLabel} tracks are ready inside WITHOUT.`,
+    `Put on your headphones and unwind with ${songHint}.`,
+  ];
+
   return {
-    morning: {
-      title: 'Good Morning · WITHOUT',
-      body: pickQuote(morningPool, daySeed),
-    },
-    afternoon: {
-      title: 'Good Afternoon · WITHOUT',
-      body: pickQuote(afternoonPool, daySeed + 1),
-    },
-    evening: {
-      title: 'Good Evening · WITHOUT',
-      body: pickQuote(eveningPool, daySeed + 2),
-    },
-    night: {
-      title: 'Good Night · WITHOUT',
-      body: pickQuote(nightPool, daySeed + 3),
-    },
-    peak: {
-      title: `Time to Listen · ${moodLabel}`,
-      body: pickQuote(peakPool, daySeed + 4),
-    },
+    morning: { title: 'Good Morning · WITHOUT', body: pickQuote(morningPool, daySeed) },
+    afternoon: { title: 'Good Afternoon · WITHOUT', body: pickQuote(afternoonPool, daySeed + 1) },
+    evening: { title: 'Good Evening · WITHOUT', body: pickQuote(eveningPool, daySeed + 2) },
+    night: { title: 'Good Night · WITHOUT', body: pickQuote(nightPool, daySeed + 3) },
+    peak: { title: `Time to Listen · ${moodLabel}`, body: pickQuote(peakPool, daySeed + 4) },
+    comeback: { title: 'Come Back to Your Music · WITHOUT', body: pickQuote(comebackPool, daySeed + 5) },
   };
 }
 
@@ -228,8 +257,23 @@ async function ensureAndroidChannel() {
   try {
     await LocalNotifications.createChannel({
       id: CHANNEL_ID,
-      name: 'Daily Music Mood Reminders',
-      description: 'Personalized morning, afternoon, evening, and night music vibes based on your listening habits.',
+      name: 'Music & Mood Reminders',
+      description: 'Daily listening vibes and after-close reminders — fires even when WITHOUT is closed.',
+      importance: 4,
+      visibility: 1,
+      vibration: true,
+    });
+  } catch {
+    // Ignore if already created or unsupported
+  }
+}
+
+async function ensureUpdateChannel() {
+  try {
+    await LocalNotifications.createChannel({
+      id: UPDATE_CHANNEL_ID,
+      name: 'App Updates',
+      description: 'Alerts whenever a new WITHOUT update is released.',
       importance: 4,
       visibility: 1,
       vibration: true,
@@ -240,7 +284,141 @@ async function ensureAndroidChannel() {
 }
 
 /**
- * Sends ONE immediate personalized test notification so users can preview their mood alert right away.
+ * Sends a real system notification (once per version) when a new app or web update is pushed.
+ * Works on both Android (LocalNotifications) and Web/PWA (Service Worker notification).
+ */
+export async function notifyUpdateAvailable(params: {
+  versionKey: string;
+  title: string;
+  body: string;
+}): Promise<boolean> {
+  try {
+    if (localStorage.getItem(LAST_NOTIFIED_UPDATE_KEY) === params.versionKey) {
+      return false;
+    }
+    localStorage.setItem(LAST_NOTIFIED_UPDATE_KEY, params.versionKey);
+  } catch {
+    // Continue even if localStorage is unavailable
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await ensureUpdateChannel();
+      const perm = await LocalNotifications.checkPermissions();
+      if (perm.display !== 'granted') return false;
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: UPDATE_NOTIFY_ID,
+            title: params.title,
+            body: params.body,
+            largeBody: params.body,
+            channelId: UPDATE_CHANNEL_ID,
+            smallIcon: SMALL_ICON,
+            iconColor: ICON_COLOR,
+            autoCancel: true,
+            schedule: { at: new Date(Date.now() + 500), allowWhileIdle: true },
+          },
+        ],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return await showWebNotification(params.title, params.body);
+}
+
+async function showWebNotification(title: string, body: string): Promise<boolean> {
+  if (typeof Notification === 'undefined') return false;
+  if (Notification.permission === 'default') {
+    await Notification.requestPermission().catch(() => 'denied');
+  }
+  if (Notification.permission !== 'granted') return false;
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready.catch(() => null);
+      if (reg && 'showNotification' in reg) {
+        await reg.showNotification(title, {
+          body,
+          icon: '/icon-192.png',
+          badge: '/icon-192.png',
+          tag: 'without-music-reminder',
+        });
+        return true;
+      }
+    }
+    new Notification(title, { body, icon: '/icon-192.png' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Schedules a "come back and listen to music" notification to fire after the user closes
+ * or leaves the app. Fires via Android AlarmManager even when the app is completely killed!
+ */
+export async function scheduleComebackReminder(
+  history: HistoryEntry[],
+  songs: Song[],
+  delayMinutesOverride?: number
+): Promise<boolean> {
+  const enabled = areRemindersEnabled();
+  const delayMins =
+    delayMinutesOverride !== undefined ? delayMinutesOverride : getComebackDelayMinutes();
+  if (!enabled || delayMins <= 0) return false;
+
+  const profile = analyzeUserMoodProfile(history, songs);
+  const msg = buildPersonalizedMessages(profile, new Date().getDate()).comeback;
+  const fireAt = new Date(Date.now() + delayMins * 60_000);
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await ensureAndroidChannel();
+      const perm = await LocalNotifications.checkPermissions();
+      if (perm.display !== 'granted') return false;
+
+      await LocalNotifications.cancel({ notifications: [{ id: COMEBACK_ID }] }).catch(() => undefined);
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: COMEBACK_ID,
+            title: msg.title,
+            body: msg.body,
+            channelId: CHANNEL_ID,
+            smallIcon: SMALL_ICON,
+            iconColor: ICON_COLOR,
+            autoCancel: true,
+            schedule: { at: fireAt, allowWhileIdle: true },
+          },
+        ],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Cancels the pending comeback reminder when the user returns to the app.
+ */
+export async function cancelComebackReminder(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await LocalNotifications.cancel({ notifications: [{ id: COMEBACK_ID }] });
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Sends ONE immediate personalized test notification.
  */
 export async function sendTestMoodNotification(
   history: HistoryEntry[],
@@ -261,12 +439,14 @@ export async function sendTestMoodNotification(
       await LocalNotifications.schedule({
         notifications: [
           {
-            id: 9099,
+            id: TEST_INSTANT_ID,
             title: msg.title,
             body: msg.body,
             channelId: CHANNEL_ID,
-            smallIcon: 'ic_launcher',
-            schedule: { at: new Date(Date.now() + 1000) },
+            smallIcon: SMALL_ICON,
+            iconColor: ICON_COLOR,
+            autoCancel: true,
+            schedule: { at: new Date(Date.now() + 1000), allowWhileIdle: true },
           },
         ],
       });
@@ -276,12 +456,61 @@ export async function sendTestMoodNotification(
     }
   }
 
+  const sent = await showWebNotification(msg.title, msg.body);
+  return { sent, ...msg };
+}
+
+/**
+ * Schedules a test notification 10 seconds in the future so users can immediately close
+ * the app and confirm notifications still arrive when WITHOUT is completely closed.
+ */
+export async function sendTestAfterCloseNotification(
+  history: HistoryEntry[],
+  songs: Song[]
+): Promise<{ sent: boolean; title: string; body: string }> {
+  const profile = analyzeUserMoodProfile(history, songs);
+  const msg = buildPersonalizedMessages(profile, new Date().getDate()).comeback;
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await ensureAndroidChannel();
+      let perm = await LocalNotifications.checkPermissions();
+      if (perm.display !== 'granted') {
+        perm = await LocalNotifications.requestPermissions();
+      }
+      if (perm.display !== 'granted') {
+        return { sent: false, ...msg };
+      }
+      await LocalNotifications.cancel({ notifications: [{ id: TEST_AFTER_CLOSE_ID }] }).catch(() => undefined);
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: TEST_AFTER_CLOSE_ID,
+            title: msg.title,
+            body: msg.body,
+            channelId: CHANNEL_ID,
+            smallIcon: SMALL_ICON,
+            iconColor: ICON_COLOR,
+            autoCancel: true,
+            schedule: { at: new Date(Date.now() + 10_000), allowWhileIdle: true },
+          },
+        ],
+      });
+      return { sent: true, ...msg };
+    } catch {
+      return { sent: false, ...msg };
+    }
+  }
+
+  // Web/PWA fallback: schedule via setTimeout (works if tab stays open or minimized)
   if (typeof Notification !== 'undefined') {
     if (Notification.permission === 'default') {
       await Notification.requestPermission().catch(() => 'denied');
     }
     if (Notification.permission === 'granted') {
-      new Notification(msg.title, { body: msg.body, icon: '/icon-192.png' });
+      window.setTimeout(() => {
+        void showWebNotification(msg.title, msg.body);
+      }, 10_000);
       return { sent: true, ...msg };
     }
   }
@@ -289,14 +518,22 @@ export async function sendTestMoodNotification(
 }
 
 /**
- * Schedules daily mood-aware Good Morning, Good Afternoon, Good Evening, Good Night,
- * and predicted Peak-Hour reminders tailored to the user's real listening habits.
+ * Schedules repeating daily mood-aware Good Morning, Good Afternoon, Good Evening,
+ * Good Night, and predicted Peak-Hour reminders (even when the app is completely closed!).
+ * Throttled so frequent playback history writes never churn or cancel comeback alarms.
  */
 export async function syncDailyMusicReminders(
   history: HistoryEntry[],
   songs: Song[] = [],
-  askPermission = false
+  askPermission = false,
+  force = false
 ): Promise<boolean> {
+  const nowMs = Date.now();
+  if (!force && nowMs - lastDailySyncAt < SYNC_THROTTLE_MS) {
+    return true;
+  }
+  lastDailySyncAt = nowMs;
+
   const enabled = areRemindersEnabled();
   const profile = analyzeUserMoodProfile(history, songs);
   const msgs = buildPersonalizedMessages(profile, new Date().getDate());
@@ -304,12 +541,11 @@ export async function syncDailyMusicReminders(
   if (Capacitor.isNativePlatform()) {
     try {
       await ensureAndroidChannel();
-      const existing = await LocalNotifications.getPending();
-      if (existing.notifications.length > 0) {
-        await LocalNotifications.cancel({
-          notifications: existing.notifications.map((n) => ({ id: n.id })),
-        });
-      }
+      // Cancel ONLY daily IDs (9001–9005), NEVER wipe comeback (9010) or test alerts!
+      await LocalNotifications.cancel({
+        notifications: DAILY_IDS.map((id) => ({ id })),
+      }).catch(() => undefined);
+
       if (!enabled) return false;
 
       let perm = await LocalNotifications.checkPermissions();
@@ -323,29 +559,37 @@ export async function syncDailyMusicReminders(
           id: 9001,
           ...msgs.morning,
           channelId: CHANNEL_ID,
-          smallIcon: 'ic_launcher',
-          schedule: { on: { hour: 8, minute: 0 }, allowWhileIdle: true },
+          smallIcon: SMALL_ICON,
+          iconColor: ICON_COLOR,
+          autoCancel: true,
+          schedule: { on: { hour: 8, minute: 0 }, repeats: true, allowWhileIdle: true },
         },
         {
           id: 9002,
           ...msgs.afternoon,
           channelId: CHANNEL_ID,
-          smallIcon: 'ic_launcher',
-          schedule: { on: { hour: 13, minute: 30 }, allowWhileIdle: true },
+          smallIcon: SMALL_ICON,
+          iconColor: ICON_COLOR,
+          autoCancel: true,
+          schedule: { on: { hour: 13, minute: 30 }, repeats: true, allowWhileIdle: true },
         },
         {
           id: 9003,
           ...msgs.evening,
           channelId: CHANNEL_ID,
-          smallIcon: 'ic_launcher',
-          schedule: { on: { hour: 18, minute: 30 }, allowWhileIdle: true },
+          smallIcon: SMALL_ICON,
+          iconColor: ICON_COLOR,
+          autoCancel: true,
+          schedule: { on: { hour: 18, minute: 30 }, repeats: true, allowWhileIdle: true },
         },
         {
           id: 9004,
           ...msgs.night,
           channelId: CHANNEL_ID,
-          smallIcon: 'ic_launcher',
-          schedule: { on: { hour: 22, minute: 0 }, allowWhileIdle: true },
+          smallIcon: SMALL_ICON,
+          iconColor: ICON_COLOR,
+          autoCancel: true,
+          schedule: { on: { hour: 22, minute: 0 }, repeats: true, allowWhileIdle: true },
         },
       ];
 
@@ -354,8 +598,10 @@ export async function syncDailyMusicReminders(
           id: 9005,
           ...msgs.peak,
           channelId: CHANNEL_ID,
-          smallIcon: 'ic_launcher',
-          schedule: { on: { hour: profile.peakHour, minute: 0 }, allowWhileIdle: true },
+          smallIcon: SMALL_ICON,
+          iconColor: ICON_COLOR,
+          autoCancel: true,
+          schedule: { on: { hour: profile.peakHour, minute: 0 }, repeats: true, allowWhileIdle: true },
         });
       }
 
@@ -391,10 +637,6 @@ export async function syncDailyMusicReminders(
     return true;
   }
   const msg = getGreetingForHour(hour, history, songs);
-  try {
-    new Notification(msg.title, { body: msg.body, icon: '/icon-192.png' });
-  } catch {
-    // Ignore browser notification restrictions
-  }
+  await showWebNotification(msg.title, msg.body);
   return true;
 }

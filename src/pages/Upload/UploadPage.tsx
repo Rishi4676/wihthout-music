@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -15,7 +15,11 @@ import {
 import { useUploads } from '@/contexts/UploadContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
-import { connectGoogleDrive, isDriveConnected } from '@/services/storage/googleDriveService';
+import {
+  connectGoogleDrive,
+  isDriveConnected,
+  onDriveStateChange,
+} from '@/services/storage/googleDriveService';
 import { OPTIMIZATION_PRESETS, type OptimizationPreset } from '@/services/storage/audioOptimizer';
 import { canPlayOpus } from '@/utils/audioValidation';
 import {
@@ -43,22 +47,28 @@ export function UploadPage() {
     removeTask,
     clearCompleted,
   } = useUploads();
-  const { profile } = useAuth();
+  const { user, profile, updatePreferences } = useAuth();
   const toast = useToast();
   const overSoftCap = (profile?.storageUsed ?? 0) >= SOFT_STORAGE_THRESHOLD_BYTES;
   const [dragging, setDragging] = useState(false);
   const [connectingDrive, setConnectingDrive] = useState(false);
-  const [driveConnected, setDriveConnected] = useState(() => isDriveConnected());
+  const [driveConnected, setDriveConnected] = useState(() => isDriveConnected(user?.uid));
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const opusSupported = canPlayOpus();
+
+  useEffect(() => {
+    setDriveConnected(isDriveConnected(user?.uid));
+    return onDriveStateChange(() => setDriveConnected(isDriveConnected(user?.uid)));
+  }, [user?.uid]);
 
   const handleConnectDrive = async () => {
     setConnectingDrive(true);
     try {
-      await connectGoogleDrive();
+      const res = await connectGoogleDrive({ forceAccountPicker: false });
       setDriveConnected(true);
       setStorageTarget('gdrive');
-      toast.success('Google Drive connected', 'Uploads will save to your own 15 GB Drive folder.');
+      void updatePreferences({ driveConnected: true, driveEmail: res.email }).catch(() => undefined);
+      toast.success('Google Drive connected', 'Uploads will save to your own 15 GB Drive folder automatically.');
     } catch (err) {
       toast.error('Google Drive connection failed', err instanceof Error ? err.message : undefined);
     } finally {
@@ -269,8 +279,20 @@ export function UploadPage() {
                       {task.status === 'optimizing' &&
                         `Optimizing audio quality & shrinking size in browser · ${task.progress}% (first run downloads encoder once)`}
                       {task.status === 'authorizing' && 'Requesting signed upload authorization...'}
-                      {task.status === 'uploading' &&
-                        `Uploading to private cloud · ${task.progress}% (${formatBytes(task.uploadedBytes, 1)} / ${formatBytes(task.totalBytes, 1)})`}
+                      {task.status === 'uploading' && (() => {
+                        const speed = task.speedBps && task.speedBps > 0 ? task.speedBps : 0;
+                        const remainingBytes = Math.max(0, task.totalBytes - task.uploadedBytes);
+                        const etaSec = speed > 0 ? Math.round(remainingBytes / speed) : 0;
+                        const etaText =
+                          etaSec >= 60
+                            ? ` · ~${Math.floor(etaSec / 60)}m ${etaSec % 60}s left`
+                            : etaSec > 0
+                              ? ` · ~${etaSec}s left`
+                              : '';
+                        return `Uploading · ${task.progress}% (${formatBytes(task.uploadedBytes, 1)} / ${formatBytes(task.totalBytes, 1)})${
+                          speed > 0 ? ` · ${formatBytes(speed, 1)}/s` : ''
+                        }${etaText}`;
+                      })()}
                       {task.status === 'verifying' && 'Verifying cloud object & saving metadata...'}
                       {task.status === 'completed' &&
                         (task.optimizationNote
