@@ -497,11 +497,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setDuration(song.duration || 0);
       void engineRef.current.pause();
 
-      // Resolve artwork URL in parallel (non-blocking)
+      // Resolve artwork URL in parallel (non-blocking) AND push directly to Android notification when ready!
       const fallbackArtUrl = `${window.location.origin}/default-cover-512.png`;
+      let playbackStarted = false;
+      let latestResolvedArt: string | null = null;
       const artworkPromise = resolveSongArtworkUrl(song, getIdToken).then((art) => {
         if (playRequestIdRef.current === reqId && currentSongRef.current?.songId === song.songId) {
+          latestResolvedArt = art;
           setCurrentArtworkUrl(art);
+          // Push BOTH blob: (embedded Drive art) and https:// covers live to Android notification & lock screen!
+          if (playbackStarted && art && engineRef.current?.platform === 'android-media3') {
+            void engineRef.current.updateArtwork(song.songId, art);
+          }
         }
         return art;
       });
@@ -558,27 +565,39 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         // Ignore stale async finishes if user already tapped another song
         if (playRequestIdRef.current !== reqId) return;
 
-        // On native Android, wait briefly (150ms max) for non-blob artwork so skipping feels instant
-        const resolvedArt =
-          engineRef.current.platform === 'android-media3'
-            ? await Promise.race([artworkPromise, new Promise<null>((r) => setTimeout(() => r(null), 150))])
-            : null;
-        if (playRequestIdRef.current !== reqId) return;
-        const artUrl =
-          resolvedArt && !resolvedArt.startsWith('blob:') ? resolvedArt : fallbackArtUrl;
+        // Start audio IMMEDIATELY (0 ms wait!) — send initial art if already ready, else push live once loaded.
+        const initialArtUrl =
+          latestResolvedArt && !String(latestResolvedArt).startsWith('blob:')
+            ? latestResolvedArt
+            : fallbackArtUrl;
+        void artworkPromise;
         await engineRef.current.loadAndPlay({
           song,
           streamUrl,
           authToken,
-          artworkUrl: artUrl,
+          artworkUrl: initialArtUrl,
           startPositionSec,
           volume: mutedRef.current ? 0 : volumeRef.current,
           autoPlay: true,
         });
         if (playRequestIdRef.current !== reqId) return;
+        playbackStarted = true;
+        if (latestResolvedArt && engineRef.current.platform === 'android-media3') {
+          void engineRef.current.updateArtwork(song.songId, latestResolvedArt);
+        }
         lastHistoryWriteRef.current = Date.now();
         void recordPlaybackHistory(user.uid, song.songId, startPositionSec, true).catch(() => undefined);
         window.setTimeout(warmNearbyTracks, 400);
+        // Quietly warm next track's artwork so skipping shows cover & notification instantly!
+        const q = queueRef.current;
+        const nextSong = q.length > 1 ? q[(queueIndexRef.current + 1) % q.length] : null;
+        if (nextSong && nextSong.songId !== song.songId) {
+          window.setTimeout(() => {
+            if (playRequestIdRef.current === reqId) {
+              void resolveSongArtworkUrl(nextSong, getIdToken).catch(() => undefined);
+            }
+          }, 900);
+        }
       } catch (err) {
         if (playRequestIdRef.current !== reqId) return;
         setIsBuffering(false);

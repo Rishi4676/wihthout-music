@@ -1,15 +1,15 @@
 {
-  "versionCode": 32,
-  "versionName": "1.22.1",
-  "title": "Fixed Storage Error & Movie Tag Extraction!",
+  "versionCode": 33,
+  "versionName": "1.23.0",
+  "title": "Notification Cover Art, Better Lyrics & Sleek Player!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": true,
   "features": [
-    "Fixed Cloud Storage 'Failed to read user profile from Firestore' error — now shows live Backblaze B2 usage even if daily Firestore quota is reached",
-    "Added Worker caching (10-15 min) + OAuth 401 retry to drastically cut daily Firestore reads",
-    "Clear daily quota message instead of misleading Worker error when Spark 50,000 reads/day cap is reached",
-    "Fixed hyphenated song titles (like Arabu-Naade) and (From \"Movie\") soundtrack extraction for exact movie album & artist matching"
+    "Fixed Android notification & lock-screen cover art permanently — pushes both embedded Drive art and online HTTPS covers live via Media3",
+    "Zero-delay track start + prefetches next track artwork in background for instant skipping & efficiency",
+    "Fixed lyrics search for hyphenated & duplicate-numbered titles (like Engadi-Porandha (1)) with multi-step fallback",
+    "Polished sleek 4px player seek bar & fixed speed badge label (1.0 instead of 1.)"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }

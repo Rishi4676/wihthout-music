@@ -224,7 +224,9 @@ export function ExpandedPlayer() {
   const isLoopA = loopA !== null && loopB === null;
   const isLoopAB = loopA !== null && loopB !== null;
   const hasSleepTimer = sleepTimerMode !== 'off';
-  const speedLabel = playbackSpeed.toFixed(playbackSpeed % 1 === 0 ? 1 : 2).replace(/0$/, '');
+  const speedLabel = Number.isInteger(playbackSpeed)
+    ? `${playbackSpeed}.0`
+    : String(Number(playbackSpeed.toFixed(2)));
   const webEqNote =
     enginePlatform === 'web-html5' &&
     liveSong &&
@@ -619,22 +621,24 @@ export function ExpandedPlayer() {
                 >
                   {muted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
                 </button>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={muted ? 0 : volume}
-                  onChange={(e) => setVolume(Number(e.target.value))}
-                  className="without-slider h-4 flex-1"
-                  style={{
-                    background: `linear-gradient(to right, #8b5cf6 ${(muted ? 0 : volume) * 100}%, rgba(255,255,255,0.14) ${(muted ? 0 : volume) * 100}%)`,
-                    backgroundSize: '100% 4px',
-                    backgroundPosition: 'center',
-                    backgroundRepeat: 'no-repeat',
-                    borderRadius: '9999px',
-                  }}
-                />
+                <div className="relative flex h-6 flex-1 items-center">
+                  <div className="pointer-events-none h-1 w-full overflow-hidden rounded-full bg-white/15">
+                    <div
+                      className="gpu-progress-fill h-full w-full bg-violet-500"
+                      style={{ transform: `scaleX(${muted ? 0 : volume})` }}
+                    />
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={muted ? 0 : volume}
+                    onChange={(e) => setVolume(Number(e.target.value))}
+                    className="without-slider absolute inset-0 h-full w-full"
+                    aria-label="Volume slider"
+                  />
+                </div>
                 <span className="w-9 text-right text-[11px] tabular-nums text-zinc-400">
                   {Math.round((muted ? 0 : volume) * 100)}%
                 </span>
@@ -646,23 +650,24 @@ export function ExpandedPlayer() {
               <span className="w-10 text-[11px] tabular-nums text-zinc-400">
                 {formatDuration(currentTime)}
               </span>
-              <input
-                type="range"
-                min={0}
-                max={effectiveDuration > 0 ? effectiveDuration : 1}
-                step={0.5}
-                value={Math.min(currentTime, effectiveDuration || 1)}
-                onChange={(e) => void seek(Number(e.target.value))}
-                className="without-slider h-5 flex-1"
-                style={{
-                  background: `linear-gradient(to right, #8b5cf6 0%, #3b82f6 ${progressPct}%, rgba(255,255,255,0.14) ${progressPct}%)`,
-                  backgroundSize: '100% 5px',
-                  backgroundPosition: 'center',
-                  backgroundRepeat: 'no-repeat',
-                  borderRadius: '9999px',
-                }}
-                aria-label="Seek track"
-              />
+              <div className="relative flex h-6 flex-1 items-center">
+                <div className="pointer-events-none h-[4px] w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className="gpu-progress-fill h-full w-full bg-brand-gradient"
+                    style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }}
+                  />
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={effectiveDuration > 0 ? effectiveDuration : 1}
+                  step={0.5}
+                  value={Math.min(currentTime, effectiveDuration || 1)}
+                  onChange={(e) => void seek(Number(e.target.value))}
+                  className="without-slider absolute inset-0 h-full w-full"
+                  aria-label="Seek track"
+                />
+              </div>
               <span className="w-10 text-right text-[11px] tabular-nums text-zinc-400">
                 {isRefreshingUrl ? '...' : formatDuration(effectiveDuration)}
               </span>

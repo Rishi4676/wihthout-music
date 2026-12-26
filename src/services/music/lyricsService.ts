@@ -26,9 +26,9 @@ interface LrclibRecord {
   plainLyrics?: string | null;
 }
 
-const LYRICS_CACHE_KEY = 'without_lyrics_cache_v1';
-const MAX_CACHE_ENTRIES = 120;
-const MISS_TTL_MS = 6 * 60 * 60 * 1000; // 6h
+const LYRICS_CACHE_KEY = 'without_lyrics_cache_v2';
+const MAX_CACHE_ENTRIES = 160;
+const MISS_TTL_MS = 15 * 60 * 1000; // 15 min so retries/fixes never stay stuck on "not found"
 
 const memoryCache = new Map<string, SongLyrics | null>();
 const cacheTimestamps = new Map<string, number>();
@@ -114,10 +114,16 @@ function cleanField(raw: string | null | undefined): string {
   const stripped = raw
     .replace(/\.(mp3|wav|flac|m4a|aac|ogg|opus)$/i, '')
     .replace(/__\d{10,14}$/, '')
-    .replace(/^\d{1,2}\s*[.\-–]\s*/, '')
-    .replace(/\(from\s+["']?([^"')]+)["']?\)/gi, '$1')
-    .replace(/\((?:original motion picture soundtrack|ost|remix|audio|lyric video|official video)\)/gi, ' ')
+    .replace(/^\d{1,3}\s*[.\-–_]\s*/, '')
+    // Remove download duplicate markers like "(1)", "(2)", "[1]", "- copy"
+    .replace(/\s*[\[(]\s*\d{1,2}\s*[\])]\s*$/g, '')
+    .replace(/\s*[-–—]\s*copy\s*$/gi, '')
+    .replace(/\(from\s+["'“”]?([^"'“”)]+)["'“”]?\)/gi, ' ')
+    .replace(/[\[(](?:original motion picture soundtrack|ost|remix|audio|lyric\s*video|official\s*(?:music\s*)?video|full\s*video\s*song|hq|hd|320\s*k(?:bps)?|128\s*k(?:bps)?|tamil|hindi|telugu|malayalam|kannada|masstamilan|starmusiq|isaimini)[^)\]]*[\])]/gi, ' ')
     .replace(/\[[^\]]*\]/g, ' ')
+    // Turn hyphenated/underscored filenames like "Engadi-Porandha (1)" -> "Engadi Porandha"
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
     .trim();
   const cleaned = cleanMusicTag(stripped, 120) || '';
   if (/^(untitled|unknown|unknown artist|single|various artists|<unknown>)$/i.test(cleaned)) {
@@ -234,12 +240,17 @@ export async function fetchSongLyrics(
       }
     }
 
-    // 2) Flexible search fallback (works great for film/Tamil/remix songs without exact artist tag)
+    // 2) Flexible multi-step search fallback (works for Tamil/film/hyphenated/remix songs!)
+    const titleWords = title.split(/\s+/).filter((w) => w.length >= 2);
+    const shortTitle = titleWords.length > 3 ? titleWords.slice(0, 3).join(' ') : '';
+    const veryShortTitle = titleWords.length > 2 ? titleWords.slice(0, 2).join(' ') : '';
     const queries = [
       [title, album || artist].filter(Boolean).join(' '),
       artist && album ? [title, artist].join(' ') : '',
       title,
-    ].filter((q, idx, arr) => q && arr.indexOf(q) === idx);
+      shortTitle,
+      veryShortTitle,
+    ].filter((q, idx, arr) => q && q.length >= 2 && arr.indexOf(q) === idx);
 
     for (const q of queries) {
       try {

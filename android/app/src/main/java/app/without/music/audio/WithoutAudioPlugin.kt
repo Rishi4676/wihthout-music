@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -244,6 +245,57 @@ class WithoutAudioPlugin : Plugin() {
             player.setMediaItem(updated, positionMs.coerceAtLeast(0L))
             player.prepare()
             if (autoPlay) player.play()
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun updateArtwork(call: PluginCall) {
+        val songId = call.getString("songId") ?: return call.resolve()
+        val artworkUrl = call.getString("artworkUrl")?.trim()?.takeIf { it.isNotEmpty() }
+        val artworkBase64 = call.getString("artworkBase64")?.trim()?.takeIf { it.isNotEmpty() }
+        if (artworkUrl == null && artworkBase64 == null) {
+            call.resolve()
+            return
+        }
+
+        val imageBytes: ByteArray? = if (artworkBase64 != null) {
+            try {
+                val pure = artworkBase64.substringAfter("base64,", artworkBase64)
+                Base64.decode(pure, Base64.DEFAULT)
+            } catch (_: Exception) {
+                null
+            }
+        } else null
+
+        mainHandler.post {
+            val player = controller
+            val currentItem = player?.currentMediaItem
+            if (player == null || currentItem == null || currentSongId != songId || currentItem.mediaId != songId) {
+                call.resolve()
+                return@post
+            }
+            try {
+                val metaBuilder = currentItem.mediaMetadata.buildUpon()
+                if (imageBytes != null && imageBytes.isNotEmpty()) {
+                    metaBuilder
+                        .setArtworkUri(null)
+                        .setArtworkData(imageBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                } else if (artworkUrl != null) {
+                    metaBuilder
+                        .setArtworkData(null, null)
+                        .setArtworkUri(Uri.parse(artworkUrl))
+                }
+                val updated = currentItem.buildUpon()
+                    .setMediaMetadata(metaBuilder.build())
+                    .build()
+                val idx = player.currentMediaItemIndex
+                if (idx >= 0 && idx < player.mediaItemCount) {
+                    player.replaceMediaItem(idx, updated)
+                }
+            } catch (_: Exception) {
+                // Never disrupt audio playback if artwork metadata update fails
+            }
             call.resolve()
         }
     }

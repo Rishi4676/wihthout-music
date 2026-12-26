@@ -231,6 +231,32 @@ export class CloudAudioEngine {
     }
   }
 
+  public async updateArtwork(songId: string, artworkUrl: string | null): Promise<void> {
+    if (!this.isNativeAndroid || this.audio || !songId || !artworkUrl) return;
+    try {
+      if (artworkUrl.startsWith('blob:') || artworkUrl.startsWith('data:')) {
+        const res = await fetch(artworkUrl);
+        if (!res.ok) return;
+        const blob = await res.blob();
+        const base64 = await new Promise<string | null>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () =>
+            resolve(typeof reader.result === 'string' ? reader.result : null);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(blob);
+        });
+        if (!base64) return;
+        await WithoutAudio.updateArtwork({ songId, artworkBase64: base64 });
+        return;
+      }
+      if (artworkUrl.startsWith('https://') || artworkUrl.startsWith('http://')) {
+        await WithoutAudio.updateArtwork({ songId, artworkUrl });
+      }
+    } catch {
+      // Never interrupt playback if native artwork update fails
+    }
+  }
+
   public async replaceStreamUrl(streamUrl: string, resumeAtSec: number, autoPlay: boolean): Promise<void> {
     if (this.isNativeAndroid && !this.audio && this.activeSongId) {
       await WithoutAudio.updateStreamUrl({
