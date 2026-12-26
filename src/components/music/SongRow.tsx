@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   ArrowUp,
+  CheckSquare,
   Heart,
   ListPlus,
   MoreVertical,
@@ -34,6 +35,7 @@ interface SongRowProps {
   onMoveUp?: () => void;
   onMoveDown?: () => void;
   onRemoveFromPlaylist?: () => void;
+  onMark?: (song: Song) => void;
   selected?: boolean;
   onToggleSelect?: (songId: string) => void;
   extraActions?: React.ReactNode;
@@ -57,6 +59,7 @@ export const SongRow = memo(function SongRow({
   onMoveUp,
   onMoveDown,
   onRemoveFromPlaylist,
+  onMark,
   selected,
   onToggleSelect,
   extraActions,
@@ -207,6 +210,19 @@ export const SongRow = memo(function SongRow({
         >
           <Pencil className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-zinc-400 shrink-0" />
           Edit Info &amp; Cover
+        </button>
+      )}
+      {onMark && (
+        <button
+          type="button"
+          onClick={() => {
+            onMark(song);
+            closeMenu();
+          }}
+          className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm sm:text-xs text-zinc-100 transition hover:bg-white/[0.08]"
+        >
+          <CheckSquare className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-zinc-400 shrink-0" />
+          Mark
         </button>
       )}
       {onRemoveFromPlaylist && (

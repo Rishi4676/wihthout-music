@@ -25,6 +25,12 @@ export interface EngineCallbacks {
 export class CloudAudioEngine {
   private readonly isNativeAndroid: boolean;
   private audio: HTMLAudioElement | null = null;
+  private audioCtx: AudioContext | null = null;
+  private sourceNode: MediaElementAudioSourceNode | null = null;
+  private eqFilters: BiquadFilterNode[] = [];
+  private eqEnabled = false;
+  private eqBands: number[] = [0, 0, 0, 0, 0];
+  private playbackSpeed = 1.0;
   private preloadedUrl: string | null = null;
   private callbacks: EngineCallbacks;
   private nativeListeners: PluginListenerHandle[] = [];
@@ -185,7 +191,12 @@ export class CloudAudioEngine {
     if (!this.audio) return;
     this.callbacks.onBufferingChange(true);
     this.audio.volume = params.volume;
+    this.audio.playbackRate = this.playbackSpeed;
     this.audio.src = params.streamUrl;
+    if (this.eqEnabled && params.streamUrl.startsWith('blob:')) {
+      this.ensureWebEqGraph();
+      this.applyWebEqBands();
+    }
 
     const startAt = Math.max(0, params.startPositionSec || 0);
     if (startAt > 0) {
@@ -305,6 +316,90 @@ export class CloudAudioEngine {
     }
     if (this.audio) {
       this.audio.volume = clamped;
+    }
+  }
+
+  public async setPlaybackSpeed(speed: number): Promise<void> {
+    const clamped = Math.min(2, Math.max(0.5, Number(speed.toFixed(2))));
+    this.playbackSpeed = clamped;
+    if (this.isNativeAndroid && !this.audio) {
+      await WithoutAudio.setPlaybackSpeed({ speed: clamped }).catch(() => undefined);
+      return;
+    }
+    if (this.audio) {
+      this.audio.playbackRate = clamped;
+    }
+  }
+
+  private ensureWebEqGraph(): boolean {
+    if (!this.audio) return false;
+    // Only attach Web Audio MediaElementSource when playing a same-origin or blob: URL
+    // so cross-origin signed streams without CORS headers are NEVER muted.
+    const src = this.audio.src || '';
+    const isSafeOrigin =
+      src.startsWith('blob:') ||
+      src.startsWith('data:') ||
+      (src.startsWith('http') && src.startsWith(window.location.origin));
+    if (!this.sourceNode && !isSafeOrigin) return false;
+    if (this.sourceNode && this.eqFilters.length === 5) return true;
+
+    try {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return false;
+      const ctx = this.audioCtx || new Ctx();
+      this.audioCtx = ctx;
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+      const source = this.sourceNode || ctx.createMediaElementSource(this.audio);
+      this.sourceNode = source;
+      const freqs = [60, 230, 910, 3600, 14000];
+      const filters = freqs.map((freq, idx) => {
+        const f = ctx.createBiquadFilter();
+        f.type = idx === 0 ? 'lowshelf' : idx === freqs.length - 1 ? 'highshelf' : 'peaking';
+        f.frequency.value = freq;
+        f.Q.value = 1.0;
+        f.gain.value = 0;
+        return f;
+      });
+      source.connect(filters[0]);
+      for (let i = 0; i < filters.length - 1; i += 1) {
+        filters[i].connect(filters[i + 1]);
+      }
+      filters[filters.length - 1].connect(ctx.destination);
+      this.eqFilters = filters;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private applyWebEqBands(): void {
+    if (this.eqFilters.length !== 5) return;
+    const now = this.audioCtx?.currentTime || 0;
+    this.eqFilters.forEach((filter, idx) => {
+      const gain = this.eqEnabled ? Math.min(12, Math.max(-12, this.eqBands[idx] || 0)) : 0;
+      try {
+        filter.gain.setTargetAtTime(gain, now, 0.02);
+      } catch {
+        filter.gain.value = gain;
+      }
+    });
+  }
+
+  public async setEqualizer(enabled: boolean, bands: number[]): Promise<void> {
+    this.eqEnabled = enabled;
+    this.eqBands = [0, 1, 2, 3, 4].map((i) => Math.min(12, Math.max(-12, Number(bands[i] || 0))));
+    if (this.isNativeAndroid && !this.audio) {
+      await WithoutAudio.setEqualizer({ enabled: this.eqEnabled, bands: this.eqBands }).catch(
+        () => undefined
+      );
+      return;
+    }
+    if (this.eqEnabled || this.eqFilters.length === 5) {
+      if (this.ensureWebEqGraph()) {
+        this.applyWebEqBands();
+      }
     }
   }
 

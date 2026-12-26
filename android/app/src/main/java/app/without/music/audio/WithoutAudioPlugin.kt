@@ -295,6 +295,32 @@ class WithoutAudioPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun setPlaybackSpeed(call: PluginCall) {
+        val speed = (call.getFloat("speed") ?: 1f).coerceIn(0.5f, 2.0f)
+        mainHandler.post {
+            controller?.setPlaybackSpeed(speed)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun setEqualizer(call: PluginCall) {
+        val enabled = call.getBoolean("enabled") ?: false
+        val arr = call.getArray("bands")
+        val bands = FloatArray(5) { idx ->
+            try {
+                if (arr != null && idx < arr.length()) {
+                    arr.getDouble(idx).toFloat().coerceIn(-12f, 12f)
+                } else 0f
+            } catch (_: Exception) {
+                0f
+            }
+        }
+        WithoutPlaybackService.applyEqualizerSettings(enabled, bands)
+        call.resolve()
+    }
+
+    @PluginMethod
     fun getPosition(call: PluginCall) {
         mainHandler.post {
             val player = controller

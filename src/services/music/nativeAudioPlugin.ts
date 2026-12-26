@@ -20,6 +20,8 @@ export interface WithoutAudioPlugin {
   stop(): Promise<void>;
   seekTo(options: { positionMs: number }): Promise<void>;
   setVolume(options: { volume: number }): Promise<void>;
+  setPlaybackSpeed(options: { speed: number }): Promise<void>;
+  setEqualizer(options: { enabled: boolean; bands: number[] }): Promise<void>;
   getPosition(): Promise<{ positionMs: number; durationMs: number; isPlaying: boolean }>;
   addListener(
     eventName: 'playbackState',

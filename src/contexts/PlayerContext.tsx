@@ -26,13 +26,33 @@ interface StoredPrefs {
   volume: number;
   shuffle: boolean;
   repeatMode: RepeatMode;
+  playbackSpeed?: number;
+  eqEnabled?: boolean;
+  eqBands?: number[];
+  eqPreset?: string;
 }
+
+const DEFAULT_EQ_BANDS = [0, 0, 0, 0, 0];
 
 function loadPrefs(): StoredPrefs {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
-    if (!raw) return { volume: 0.85, shuffle: false, repeatMode: 'all' };
+    if (!raw) {
+      return {
+        volume: 0.85,
+        shuffle: false,
+        repeatMode: 'all',
+        playbackSpeed: 1,
+        eqEnabled: false,
+        eqBands: DEFAULT_EQ_BANDS,
+        eqPreset: 'Normal',
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<StoredPrefs>;
+    const validBands =
+      Array.isArray(parsed.eqBands) && parsed.eqBands.length === 5
+        ? parsed.eqBands.map((b) => Math.min(12, Math.max(-12, Number(b) || 0)))
+        : DEFAULT_EQ_BANDS;
     return {
       volume: typeof parsed.volume === 'number' ? Math.min(1, Math.max(0, parsed.volume)) : 0.85,
       shuffle: Boolean(parsed.shuffle),
@@ -40,9 +60,24 @@ function loadPrefs(): StoredPrefs {
         parsed.repeatMode === 'off' || parsed.repeatMode === 'all' || parsed.repeatMode === 'one'
           ? parsed.repeatMode
           : 'all',
+      playbackSpeed:
+        typeof parsed.playbackSpeed === 'number'
+          ? Math.min(2, Math.max(0.5, parsed.playbackSpeed))
+          : 1,
+      eqEnabled: Boolean(parsed.eqEnabled),
+      eqBands: validBands,
+      eqPreset: typeof parsed.eqPreset === 'string' ? parsed.eqPreset : 'Normal',
     };
   } catch {
-    return { volume: 0.85, shuffle: false, repeatMode: 'all' };
+    return {
+      volume: 0.85,
+      shuffle: false,
+      repeatMode: 'all',
+      playbackSpeed: 1,
+      eqEnabled: false,
+      eqBands: DEFAULT_EQ_BANDS,
+      eqPreset: 'Normal',
+    };
   }
 }
 
@@ -50,6 +85,8 @@ interface PlaybackTimeContextValue {
   currentTime: number;
   duration: number;
 }
+
+export type SleepTimerMode = 'off' | 'endOfTrack' | 'countdown';
 
 interface PlayerContextValue {
   currentSong: Song | null;
@@ -63,6 +100,14 @@ interface PlayerContextValue {
   muted: boolean;
   shuffle: boolean;
   repeatMode: RepeatMode;
+  playbackSpeed: number;
+  eqEnabled: boolean;
+  eqBands: number[];
+  eqPreset: string;
+  sleepTimerMode: SleepTimerMode;
+  sleepTimerRemainingSec: number | null;
+  loopA: number | null;
+  loopB: number | null;
   error: string | null;
   enginePlatform: 'android-media3' | 'web-html5';
   isExpanded: boolean;
@@ -76,6 +121,11 @@ interface PlayerContextValue {
   toggleMute: () => void;
   toggleShuffle: () => void;
   cycleRepeatMode: () => void;
+  setPlaybackSpeed: (speed: number) => void;
+  setEqualizer: (enabled: boolean, bands: number[], preset?: string) => void;
+  setSleepTimer: (minutes: number | 'endOfTrack' | null) => void;
+  cycleAbLoop: () => void;
+  clearAbLoop: () => void;
   addToQueue: (song: Song) => void;
   removeFromQueue: (index: number) => void;
   clearQueue: () => void;
@@ -105,6 +155,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [muted, setMuted] = useState(false);
   const [shuffle, setShuffle] = useState(initialPrefs.shuffle);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>(initialPrefs.repeatMode);
+  const [playbackSpeed, setPlaybackSpeedState] = useState<number>(initialPrefs.playbackSpeed ?? 1);
+  const [eqEnabled, setEqEnabledState] = useState<boolean>(Boolean(initialPrefs.eqEnabled));
+  const [eqBands, setEqBandsState] = useState<number[]>(initialPrefs.eqBands ?? DEFAULT_EQ_BANDS);
+  const [eqPreset, setEqPresetState] = useState<string>(initialPrefs.eqPreset ?? 'Normal');
+  const [sleepTimerMode, setSleepTimerMode] = useState<SleepTimerMode>('off');
+  const [sleepTimerEndsAt, setSleepTimerEndsAt] = useState<number | null>(null);
+  const [sleepTimerRemainingSec, setSleepTimerRemainingSec] = useState<number | null>(null);
+  const [loopA, setLoopA] = useState<number | null>(null);
+  const [loopB, setLoopB] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isExpanded, setExpanded] = useState(false);
   const [isQueueOpen, setQueueOpen] = useState(false);
@@ -116,6 +175,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const queueIndexRef = useRef(-1);
   const shuffleRef = useRef(shuffle);
   const repeatModeRef = useRef(repeatMode);
+  const sleepTimerModeRef = useRef<SleepTimerMode>(sleepTimerMode);
+  const loopARef = useRef<number | null>(loopA);
+  const loopBRef = useRef<number | null>(loopB);
+  const playbackSpeedRef = useRef(playbackSpeed);
+  const eqEnabledRef = useRef(eqEnabled);
+  const eqBandsRef = useRef(eqBands);
   const currentTimeRef = useRef(0);
   const durationRef = useRef(0);
   const lastUiTickRef = useRef(-1);
@@ -141,6 +206,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   queueIndexRef.current = queueIndex;
   shuffleRef.current = shuffle;
   repeatModeRef.current = repeatMode;
+  sleepTimerModeRef.current = sleepTimerMode;
+  loopARef.current = loopA;
+  loopBRef.current = loopB;
+  playbackSpeedRef.current = playbackSpeed;
+  eqEnabledRef.current = eqEnabled;
+  eqBandsRef.current = eqBands;
   currentTimeRef.current = currentTime;
   durationRef.current = duration;
   isPlayingRef.current = isPlaying;
@@ -150,11 +221,36 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Persist lightweight player prefs only (NEVER audio data)
   useEffect(() => {
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify({ volume, shuffle, repeatMode }));
+      localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({ volume, shuffle, repeatMode, playbackSpeed, eqEnabled, eqBands, eqPreset })
+      );
     } catch {
       // Ignore storage quota errors
     }
-  }, [volume, shuffle, repeatMode]);
+  }, [volume, shuffle, repeatMode, playbackSpeed, eqEnabled, eqBands, eqPreset]);
+
+  // Countdown tick for sleep timer
+  useEffect(() => {
+    if (sleepTimerMode !== 'countdown' || !sleepTimerEndsAt) {
+      setSleepTimerRemainingSec(null);
+      return;
+    }
+    const update = () => {
+      const left = Math.max(0, Math.ceil((sleepTimerEndsAt - Date.now()) / 1000));
+      setSleepTimerRemainingSec(left);
+      if (left <= 0) {
+        setSleepTimerMode('off');
+        setSleepTimerEndsAt(null);
+        setSleepTimerRemainingSec(null);
+        void engineRef.current?.pause();
+        toastRef.current.info('Sleep timer finished', 'Playback paused.');
+      }
+    };
+    update();
+    const id = window.setInterval(update, 1000);
+    return () => window.clearInterval(id);
+  }, [sleepTimerMode, sleepTimerEndsAt]);
 
   const refreshActiveSignedUrl = useCallback(
     async (preservePlay: boolean) => {
@@ -269,6 +365,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           setDuration(dur);
         }
 
+        // Enforce A-B repeat loop if both points are set
+        if (
+          loopARef.current !== null &&
+          loopBRef.current !== null &&
+          loopBRef.current > loopARef.current + 0.5 &&
+          time >= loopBRef.current
+        ) {
+          currentTimeRef.current = loopARef.current;
+          void engineRef.current?.seek(loopARef.current);
+          return;
+        }
+
         // Persist missing track duration immediately as soon as real metadata loads
         const song = currentSongRef.current;
         const activeUser = userRef.current;
@@ -292,6 +400,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       },
       onEnded: () => {
+        if (sleepTimerModeRef.current === 'endOfTrack') {
+          setSleepTimerMode('off');
+          setSleepTimerEndsAt(null);
+          setSleepTimerRemainingSec(null);
+          setIsPlaying(false);
+          toastRef.current.info('Sleep timer finished', 'Paused at end of track.');
+          return;
+        }
         if (repeatModeRef.current === 'one' && currentSongRef.current) {
           void playSongInternalRef.current(currentSongRef.current, 0);
         } else {
@@ -312,6 +428,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
     engineRef.current = engine;
     setEnginePlatform(engine.platform);
+    void engine.setPlaybackSpeed(playbackSpeedRef.current);
+    void engine.setEqualizer(eqEnabledRef.current, eqBandsRef.current);
 
     return () => {
       engine.destroy();
@@ -371,6 +489,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setCurrentSong(song);
       // Immediately clear previous track's cover art & silence previous audio (0 ms perceived latency!)
       setCurrentArtworkUrl(null);
+      setLoopA(null);
+      setLoopB(null);
       lastUiTickRef.current = -1;
       setCurrentTime(startPositionSec);
       durationRef.current = song.duration || 0;
@@ -597,6 +717,67 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setRepeatMode((prev) => (prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off'));
   }, []);
 
+  const setPlaybackSpeed = useCallback((speed: number) => {
+    const clamped = Math.min(2, Math.max(0.5, Number(speed.toFixed(2))));
+    setPlaybackSpeedState(clamped);
+    void engineRef.current?.setPlaybackSpeed(clamped);
+  }, []);
+
+  const setEqualizer = useCallback((enabled: boolean, bands: number[], preset = 'Custom') => {
+    const normalized = [0, 1, 2, 3, 4].map((i) => Math.min(12, Math.max(-12, Number(bands[i] || 0))));
+    setEqEnabledState(enabled);
+    setEqBandsState(normalized);
+    setEqPresetState(preset);
+    void engineRef.current?.setEqualizer(enabled, normalized);
+  }, []);
+
+  const setSleepTimer = useCallback((minutes: number | 'endOfTrack' | null) => {
+    if (minutes === null) {
+      setSleepTimerMode('off');
+      setSleepTimerEndsAt(null);
+      setSleepTimerRemainingSec(null);
+      return;
+    }
+    if (minutes === 'endOfTrack') {
+      setSleepTimerMode('endOfTrack');
+      setSleepTimerEndsAt(null);
+      setSleepTimerRemainingSec(null);
+      toast.info('Sleep timer set', 'Playback will pause after this track.');
+      return;
+    }
+    const safeMin = Math.min(180, Math.max(1, Math.round(minutes)));
+    setSleepTimerMode('countdown');
+    setSleepTimerEndsAt(Date.now() + safeMin * 60_000);
+    setSleepTimerRemainingSec(safeMin * 60);
+    toast.info('Sleep timer set', `Playback will pause in ${safeMin} min.`);
+  }, [toast]);
+
+  const cycleAbLoop = useCallback(() => {
+    const now = currentTimeRef.current;
+    if (loopARef.current === null) {
+      setLoopA(now);
+      toast.info('A-B loop start set', `Point A saved at ${Math.floor(now)}s. Tap again to set B.`);
+      return;
+    }
+    if (loopBRef.current === null) {
+      if (now <= loopARef.current + 1) {
+        toast.info('Point B must be after A', 'Play further ahead and tap again.');
+        return;
+      }
+      setLoopB(now);
+      toast.info('A-B loop active', 'Repeating selected section.');
+      return;
+    }
+    setLoopA(null);
+    setLoopB(null);
+    toast.info('A-B loop cleared');
+  }, [toast]);
+
+  const clearAbLoop = useCallback(() => {
+    setLoopA(null);
+    setLoopB(null);
+  }, []);
+
   const addToQueue = useCallback(
     (song: Song) => {
       setQueue((prev) => [...prev, song]);
@@ -649,6 +830,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       muted,
       shuffle,
       repeatMode,
+      playbackSpeed,
+      eqEnabled,
+      eqBands,
+      eqPreset,
+      sleepTimerMode,
+      sleepTimerRemainingSec,
+      loopA,
+      loopB,
       error,
       enginePlatform,
       isExpanded,
@@ -662,6 +851,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       toggleMute,
       toggleShuffle,
       cycleRepeatMode,
+      setPlaybackSpeed,
+      setEqualizer,
+      setSleepTimer,
+      cycleAbLoop,
+      clearAbLoop,
       addToQueue,
       removeFromQueue,
       clearQueue,
@@ -681,6 +875,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       muted,
       shuffle,
       repeatMode,
+      playbackSpeed,
+      eqEnabled,
+      eqBands,
+      eqPreset,
+      sleepTimerMode,
+      sleepTimerRemainingSec,
+      loopA,
+      loopB,
       error,
       enginePlatform,
       isExpanded,
@@ -694,6 +896,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       toggleMute,
       toggleShuffle,
       cycleRepeatMode,
+      setPlaybackSpeed,
+      setEqualizer,
+      setSleepTimer,
+      cycleAbLoop,
+      clearAbLoop,
       addToQueue,
       removeFromQueue,
       clearQueue,

@@ -43,14 +43,21 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
 
   const [queryText, setQueryText] = useState('');
   const [selectedGenre, setSelectedGenre] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<SortOption>('uploadedAt');
+  const [sortBy, setSortBy] = useState<SortOption>(mode === 'songs' ? 'title' : 'uploadedAt');
   const [view, setView] = useState<'list' | 'grid'>('list');
   const [editingSong, setEditingSong] = useState<Song | null>(null);
   const [playlistSong, setPlaylistSong] = useState<Song | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(LIBRARY_PAGE_SIZE);
+
+  useEffect(() => {
+    setSortBy(mode === 'songs' ? 'title' : 'uploadedAt');
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+  }, [mode]);
 
   useEffect(() => {
     setVisibleLimit(LIBRARY_PAGE_SIZE);
@@ -78,9 +85,12 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
     return [...list].sort((a, b) => {
       switch (sortBy) {
         case 'title':
-          return a.title.localeCompare(b.title);
+          return a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
         case 'artist':
-          return a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title);
+          return (
+            a.artist.localeCompare(b.artist, undefined, { sensitivity: 'base', numeric: true }) ||
+            a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true })
+          );
         case 'recentlyPlayed':
           return (historyMap.get(b.songId) || 0) - (historyMap.get(a.songId) || 0);
         case 'uploadedAt':
@@ -90,11 +100,12 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
     });
   }, [songs, queryText, selectedGenre, sortBy, historyMap]);
 
+  const showAllSongs = mode === 'songs';
   const visibleSongs = useMemo(
-    () => filteredSongs.slice(0, visibleLimit),
-    [filteredSongs, visibleLimit]
+    () => (showAllSongs ? filteredSongs : filteredSongs.slice(0, visibleLimit)),
+    [showAllSongs, filteredSongs, visibleLimit]
   );
-  const remainingSongsCount = Math.max(0, filteredSongs.length - visibleSongs.length);
+  const remainingSongsCount = showAllSongs ? 0 : Math.max(0, filteredSongs.length - visibleSongs.length);
 
   const handleFavorite = async (song: Song) => {
     if (!user) return;
@@ -121,6 +132,7 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
 
     setBulkDeleteOpen(false);
     setSelectedIds(new Set());
+    setSelectionMode(false);
     setDeleting(false);
 
     // Execute remote deletions in parallel silently (never prompts login!)
@@ -165,6 +177,31 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
       else next.add(songId);
       return next;
     });
+  };
+
+  const handleMarkSong = (song: Song) => {
+    setSelectionMode(true);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.add(song.songId);
+      return next;
+    });
+  };
+
+  const allFilteredSelected =
+    filteredSongs.length > 0 && filteredSongs.every((s) => selectedIds.has(s.songId));
+
+  const toggleSelectAll = () => {
+    if (allFilteredSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filteredSongs.map((s) => s.songId)));
+    }
+  };
+
+  const exitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
   };
 
   const handleShufflePlay = () => {
@@ -273,18 +310,26 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
         </div>
       </div>
 
-      {/* Bulk action bar */}
-      {selectedIds.size > 0 && (
-        <div className="flex items-center justify-between rounded-xl border border-violet-500/30 bg-violet-500/10 px-4 py-2.5 text-sm">
+      {/* Bulk action bar (shown only after tapping Mark inside a song's ... menu) */}
+      {(selectionMode || selectedIds.size > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-4 py-2.5 text-sm">
           <span className="text-violet-200">{selectedIds.size} selected</span>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setSelectedIds(new Set())} className="btn-ghost text-xs">
-              Clear
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleSelectAll}
+              className="rounded-lg border border-violet-400/35 bg-violet-500/15 px-3 py-1.5 text-xs font-medium text-violet-100 transition hover:bg-violet-500/25"
+            >
+              {allFilteredSelected ? 'Deselect All' : 'Select All'}
+            </button>
+            <button type="button" onClick={exitSelectionMode} className="btn-ghost text-xs">
+              Cancel
             </button>
             <button
               type="button"
+              disabled={selectedIds.size === 0}
               onClick={() => setBulkDeleteOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600/90 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600/90 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-40"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Delete Selected
@@ -364,8 +409,9 @@ export function LibraryPage({ mode = 'library' }: LibraryPageProps) {
                 onEdit={setEditingSong}
                 onAddToPlaylist={setPlaylistSong}
                 onDelete={requestDelete}
+                onMark={mode === 'songs' ? handleMarkSong : undefined}
                 selected={selectedIds.has(song.songId)}
-                onToggleSelect={mode === 'songs' ? toggleSelect : undefined}
+                onToggleSelect={mode === 'songs' && selectionMode ? toggleSelect : undefined}
               />
             ))}
           </div>

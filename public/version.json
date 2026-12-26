@@ -1,15 +1,15 @@
 {
-  "versionCode": 29,
-  "versionName": "1.20.0",
-  "title": "Automatic Song Cover Art!",
+  "versionCode": 30,
+  "versionName": "1.21.0",
+  "title": "Full A-Z Songs, Synced Lyrics & Pro Player!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": true,
   "features": [
-    "Automatically extracts embedded cover art from song files (MP3 ID3v2, FLAC, M4A) via lightweight header Range reads",
-    "Falls back to matching high-res online album artwork when a song has no uploaded or embedded cover",
-    "Retries Google Drive cover art automatically after reconnecting Drive without needing a reload",
-    "Viewport-lazy loading & URL caching keep 1,000+ song lists smooth with zero playback impact"
+    "All Songs now lists your full library in A-Z order with no 60-song limit",
+    "Checkboxes hidden until you tap Mark in a song's (...) menu — adds Select All bar at the top",
+    "Player now includes Queue | Song | Lyrics tabs with live synced LRCLIB lyrics (tap any line to jump!)",
+    "Added working Equalizer (5-band + presets), Sleep Timer, Volume slider, Playback Speed & A-B Loop inside player"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }
