@@ -415,10 +415,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       },
       onError: (message, mayBeExpired) => {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          window.dispatchEvent(new CustomEvent('without:stream-offline'));
+          setError('Offline — waiting for internet connection to resume cloud stream.');
+          return;
+        }
         if (mayBeExpired && refreshAttemptsRef.current < 2 && currentSongRef.current) {
           refreshAttemptsRef.current += 1;
           void refreshActiveSignedUrlRef.current(true);
           return;
+        }
+        if (/network|connection|internet|offline/i.test(message)) {
+          window.dispatchEvent(new CustomEvent('without:stream-offline'));
         }
         setError(message);
         toastRef.current.error('Playback error', message);
@@ -602,7 +610,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (playRequestIdRef.current !== reqId) return;
         setIsBuffering(false);
         setIsPlaying(false);
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          window.dispatchEvent(new CustomEvent('without:stream-offline'));
+          setError('Offline — cannot stream from cloud right now.');
+          return;
+        }
         const msg = err instanceof Error ? err.message : 'Unable to start cloud stream.';
+        if (/network|failed to fetch|offline/i.test(msg)) {
+          window.dispatchEvent(new CustomEvent('without:stream-offline'));
+        }
         setError(msg);
         toast.error('Cannot stream track', msg);
       }

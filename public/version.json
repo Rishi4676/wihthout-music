@@ -1,15 +1,15 @@
 {
-  "versionCode": 34,
-  "versionName": "1.24.0",
-  "title": "Auto Movie Albums, Artists & Monthly Maintenance!",
+  "versionCode": 35,
+  "versionName": "1.25.0",
+  "title": "Clean Movie Albums & Smart Offline Popup!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": true,
   "features": [
-    "Albums, Artists, Bottom Player & Full Player now resolve real Movie & Music Artist names automatically in-app (zero Firestore quota used!)",
-    "Automatic monthly 1-day maintenance window (1st of every month, IST) with automatic stale-cache cleanup for fast, reliable performance",
-    "All v1.23.0 upgrades included permanently: live Android notification cover art, synced lyrics fix, A-Z Songs, Mark/Select All, EQ, Speed & Sleep Timer",
-    "No more manual maintenance triggers needed — WITHOUT optimizes itself cleanly every month"
+    "Removed 'Single' from Albums — every movie card now merges all songs from the same movie cleanly (ignores hyphens, spaces, years & compilation playlists)",
+    "Compact non-blocking Offline popup appears immediately on disconnect (and when cloud stream fails) — never freezes buffered playback",
+    "Smoothly switches to a green 'Back online — ready to stream!' pill when internet returns",
+    "Artists now count unique merged movies accurately using the same movie-grouping key"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }

@@ -12,7 +12,7 @@ import { AddToPlaylistModal } from '@/components/music/AddToPlaylistModal';
 import { EmptyState } from '@/components/common/EmptyState';
 import { useDeleteSong } from '@/hooks/useDeleteSong';
 import { formatDuration } from '@/utils/format';
-import { normalizeAlbumName, splitArtistNames } from '@/utils/id3Metadata';
+import { normalizeAlbumGroupKey, normalizeAlbumName, splitArtistNames } from '@/utils/id3Metadata';
 import {
   getResolvedSongMeta,
   queueSongMetadataResolution,
@@ -57,7 +57,7 @@ export function ArtistsPage() {
       const resolved = getResolvedSongMeta(song);
       const artists = splitArtistNames(resolved.artist);
       const cleanAlbum = normalizeAlbumName(resolved.album);
-      const albumKey = cleanAlbum !== 'Single' ? cleanAlbum.toLowerCase() : '';
+      const albumKey = cleanAlbum !== 'Single' ? normalizeAlbumGroupKey(cleanAlbum) : '';
 
       for (const name of artists) {
         const key = name.toLowerCase().replace(/[^a-z0-9\p{L}\p{N}]+/gu, '') || 'unknownartist';

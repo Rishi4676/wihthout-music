@@ -128,6 +128,21 @@ export function normalizeAlbumName(raw: string | null | undefined): string {
 }
 
 /**
+ * Generates a strict grouping key for Movie / Album names so minor spacing,
+ * hyphenation, punctuation, or trailing "songs/movie/audio" variants ALL merge
+ * into one single movie album card.
+ */
+export function normalizeAlbumGroupKey(raw: string | null | undefined): string {
+  const clean = normalizeAlbumName(raw);
+  if (!clean || clean === 'Single') return '';
+  return clean
+    .toLowerCase()
+    .replace(/\b(?:movie|film|songs?|audio|mp3|bgm|original|soundtrack|motion|picture|tamil|hindi|telugu|malayalam|kannada)\b/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, '')
+    .trim();
+}
+
+/**
  * Splits multi-artist strings (e.g. "A.R. Rahman, Jonita Gandhi & Shreya Ghoshal")
  * into clean, canonical individual artist names while keeping "A.R. Rahman" intact.
  */

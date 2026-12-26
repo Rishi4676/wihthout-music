@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RefreshCw, Wifi, WifiOff } from 'lucide-react';
 import { API_BASE_URL } from '@/utils/constants';
 
-type NetState = 'online' | 'slow' | 'offline' | 'recovered';
+type NetState = 'online' | 'slow' | 'offline' | 'stream-offline' | 'recovered';
 
 interface NetworkConnection {
   effectiveType?: string;
@@ -11,11 +11,30 @@ interface NetworkConnection {
   removeEventListener?: (event: string, listener: () => void) => void;
 }
 
+export const STREAM_OFFLINE_EVENT = 'without:stream-offline';
+
 export function NetworkBanner() {
   const [state, setState] = useState<NetState>(() =>
     typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'online'
   );
   const [checking, setChecking] = useState(false);
+  const recoverTimerRef = useRef<number | null>(null);
+
+  const clearRecoverTimer = () => {
+    if (recoverTimerRef.current !== null) {
+      window.clearTimeout(recoverTimerRef.current);
+      recoverTimerRef.current = null;
+    }
+  };
+
+  const showRecovered = () => {
+    clearRecoverTimer();
+    setState('recovered');
+    recoverTimerRef.current = window.setTimeout(() => {
+      recoverTimerRef.current = null;
+      setState('online');
+    }, 2800);
+  };
 
   const probeConnection = async () => {
     if (!navigator.onLine) {
@@ -34,9 +53,9 @@ export function NetworkBanner() {
       window.clearTimeout(timer);
       const elapsed = performance.now() - started;
       if (elapsed > 2600) setState('slow');
-      else setState('online');
+      else showRecovered();
     } catch {
-      setState('offline');
+      setState('stream-offline');
     } finally {
       setChecking(false);
     }
@@ -47,7 +66,8 @@ export function NetworkBanner() {
 
     const evaluate = () => {
       if (!navigator.onLine) {
-        setState('offline');
+        clearRecoverTimer();
+        setState((prev) => (prev === 'stream-offline' ? 'stream-offline' : 'offline'));
         return;
       }
       if (
@@ -60,28 +80,39 @@ export function NetworkBanner() {
         return;
       }
       setState((prev) => {
-        if (prev === 'offline') {
-          window.setTimeout(() => setState('online'), 2500);
+        if (prev === 'offline' || prev === 'stream-offline') {
+          clearRecoverTimer();
+          recoverTimerRef.current = window.setTimeout(() => {
+            recoverTimerRef.current = null;
+            setState('online');
+          }, 2800);
           return 'recovered';
         }
-        return 'online';
+        return prev;
       });
     };
 
-    const onOffline = () => setState('offline');
-    const onOnline = () => {
-      setState('recovered');
-      window.setTimeout(() => setState('online'), 2500);
+    const onOffline = () => {
+      clearRecoverTimer();
+      setState((prev) => (prev === 'stream-offline' ? 'stream-offline' : 'offline'));
+    };
+    const onOnline = () => showRecovered();
+    const onStreamOffline = () => {
+      clearRecoverTimer();
+      setState('stream-offline');
     };
 
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
+    window.addEventListener(STREAM_OFFLINE_EVENT, onStreamOffline);
     conn?.addEventListener?.('change', evaluate);
     evaluate();
 
     return () => {
+      clearRecoverTimer();
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener(STREAM_OFFLINE_EVENT, onStreamOffline);
       conn?.removeEventListener?.('change', evaluate);
     };
   }, []);
@@ -90,42 +121,40 @@ export function NetworkBanner() {
 
   if (state === 'recovered') {
     return (
-      <div className="fixed left-1/2 top-4 z-[95] -translate-x-1/2 rounded-full border border-emerald-500/35 bg-obsidian/95 px-4 py-1.5 text-xs font-medium text-emerald-300 shadow-lg backdrop-blur-xl flex items-center gap-2 safe-area-top">
-        <Wifi className="h-3.5 w-3.5" />
-        Back online — ready to stream!
+      <div className="fixed left-1/2 top-[max(env(safe-area-inset-top,0px),1rem)] z-[95] -translate-x-1/2 flex items-center gap-2 rounded-full border border-emerald-500/40 bg-obsidian/95 px-4 py-1.5 text-xs font-medium text-emerald-300 shadow-lg backdrop-blur-xl">
+        <Wifi className="h-3.5 w-3.5 shrink-0" />
+        <span>Back online — ready to stream!</span>
       </div>
     );
   }
 
   if (state === 'slow') {
     return (
-      <div className="fixed left-1/2 top-4 z-[95] -translate-x-1/2 max-w-[92vw] rounded-2xl border border-amber-500/35 bg-obsidian/95 px-4 py-2 text-xs text-amber-200 shadow-lg backdrop-blur-xl flex items-center gap-2 safe-area-top">
+      <div className="fixed left-1/2 top-[max(env(safe-area-inset-top,0px),1rem)] z-[95] -translate-x-1/2 max-w-[92vw] flex items-center gap-2 rounded-full border border-amber-500/35 bg-obsidian/95 px-4 py-1.5 text-xs text-amber-200 shadow-lg backdrop-blur-xl">
         <Wifi className="h-3.5 w-3.5 shrink-0 animate-pulse" />
-        <span className="truncate">Internet is slow — hang tight, keeping your music smooth.</span>
+        <span className="truncate">Slow connection — keeping your music smooth</span>
       </div>
     );
   }
 
+  // Non-blocking compact offline popup (never freezes the app while buffered audio keeps playing!)
   return (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 px-5 backdrop-blur-md">
-      <div className="w-full max-w-sm rounded-3xl border border-rose-500/30 bg-charcoal p-6 text-center shadow-surface">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-300">
-          <WifiOff className="h-7 w-7" />
-        </div>
-        <h2 className="mt-4 font-display text-xl font-semibold text-white">No Internet</h2>
-        <p className="mt-2 text-xs leading-relaxed text-zinc-400">
-          You&apos;re offline right now. Check your Wi-Fi or mobile data — your music library is safely waiting.
-        </p>
-        <button
-          type="button"
-          onClick={() => void probeConnection()}
-          disabled={checking}
-          className="btn-primary mt-5 w-full py-2.5 text-xs"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} />
-          {checking ? 'Checking connection...' : 'Try Again'}
-        </button>
-      </div>
+    <div className="fixed left-1/2 top-[max(env(safe-area-inset-top,0px),1rem)] z-[95] -translate-x-1/2 max-w-[94vw] flex items-center gap-2.5 rounded-2xl border border-rose-500/40 bg-obsidian/95 px-3.5 py-2 text-xs text-rose-100 shadow-xl backdrop-blur-xl">
+      <WifiOff className="h-4 w-4 shrink-0 text-rose-400" />
+      <span className="leading-snug">
+        {state === 'stream-offline'
+          ? "Offline — can't stream from cloud right now"
+          : "You're offline — check Wi-Fi or mobile data"}
+      </span>
+      <button
+        type="button"
+        onClick={() => void probeConnection()}
+        disabled={checking}
+        className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-full border border-rose-400/35 bg-rose-500/20 px-2.5 py-1 text-[11px] font-medium text-rose-100 transition hover:bg-rose-500/30"
+      >
+        <RefreshCw className={`h-3 w-3 ${checking ? 'animate-spin' : ''}`} />
+        Retry
+      </button>
     </div>
   );
 }

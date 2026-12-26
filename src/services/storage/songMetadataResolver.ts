@@ -15,13 +15,16 @@ import {
 } from '@/utils/id3Metadata';
 import type { Song } from '@/types';
 
-const CACHE_KEY = 'without_resolved_meta_v1';
-const MAX_CACHE_ENTRIES = 1500;
+const CACHE_KEY = 'without_resolved_meta_v2';
+const MAX_CACHE_ENTRIES = 2000;
 const MISS_TTL_MS = 60 * 60 * 1000; // 1 hour
 const INITIAL_ID3_BYTES = 131_072; // 128 KB
 const MAX_ID3_BYTES = 2 * 1024 * 1024; // 2 MB cap
 const MAX_CONCURRENT = 2;
-const GAP_MS = 220;
+const GAP_MS = 200;
+
+const COMPILATION_RE =
+  /\b(?:playlist|hits|best\s+of|top\s*\d+|love\s+songs|sad\s+songs|melody|melodies|collection|jukebox|non\s*stop|essential|rewind|evergreen|specials?|galatta|chill\s+beats|mood\s+mix|road\s+trip|party\s+mix|weekend)\b/i;
 
 export interface ResolvedSongMeta {
   title?: string;
@@ -180,7 +183,7 @@ async function resolveOnline(song: Song, seedTitle: string, seedAlbum: string | 
 
   try {
     const res = await fetch(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=5`
+      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=10`
     );
     if (!res.ok) return null;
     const data = (await res.json()) as { results?: ItunesTrack[] };
@@ -207,10 +210,14 @@ async function resolveOnline(song: Song, seedTitle: string, seedAlbum: string | 
         continue;
       }
 
-      const rAlbum = normalizeCmp(item.collectionName);
+      const rawCol = item.collectionName || '';
+      const fromMovie =
+        extractMovieFromParens(item.collectionName) ||
+        extractMovieFromParens(item.trackName);
+      const rAlbum = normalizeCmp(fromMovie || rawCol);
       const rArtist = normalizeCmp(item.artistName);
       if (normAlbum && rAlbum && (rAlbum === normAlbum || rAlbum.includes(normAlbum) || normAlbum.includes(rAlbum))) {
-        score += 5;
+        score += 6;
       }
       if (normArtist && rArtist && (rArtist === normArtist || rArtist.includes(normArtist) || normArtist.includes(rArtist))) {
         score += 5;
@@ -220,18 +227,24 @@ async function resolveOnline(song: Song, seedTitle: string, seedAlbum: string | 
         if (diff <= 5) score += 5;
         else if (diff <= 15) score += 2;
       }
+      // Strongly prefer the REAL movie soundtrack over random compilation playlists!
+      if (/original motion picture soundtrack|soundtrack|\bost\b/i.test(rawCol)) {
+        score += 6;
+      } else if (fromMovie) {
+        score += 5;
+      } else if (COMPILATION_RE.test(rawCol)) {
+        score -= 6;
+      }
 
       if (score > bestScore) {
         bestScore = score;
-        const fromMovie =
-          extractMovieFromParens(item.collectionName) ||
-          extractMovieFromParens(item.trackName);
-        const rawAlb = fromMovie || (item.collectionName ? normalizeAlbumName(item.collectionName) : 'Single');
+        const rawAlb = fromMovie || (rawCol ? normalizeAlbumName(rawCol) : 'Single');
         const isSelfSingle =
           !fromMovie &&
           normalizeCmp(rawAlb).startsWith(normTitle) &&
-          /single|mix|remix|version/i.test(item.collectionName || '');
-        const album = !isSelfSingle && rawAlb !== 'Single' ? rawAlb : undefined;
+          /single|mix|remix|version/i.test(rawCol);
+        const isCompilation = !fromMovie && COMPILATION_RE.test(rawCol);
+        const album = !isSelfSingle && !isCompilation && rawAlb !== 'Single' ? rawAlb : undefined;
         const artist = cleanMusicTag(item.artistName, 200) || undefined;
         if (album || artist) {
           best = { album, artist };

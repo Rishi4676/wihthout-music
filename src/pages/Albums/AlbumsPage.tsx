@@ -12,7 +12,7 @@ import { AddToPlaylistModal } from '@/components/music/AddToPlaylistModal';
 import { EmptyState } from '@/components/common/EmptyState';
 import { useDeleteSong } from '@/hooks/useDeleteSong';
 import { formatDuration } from '@/utils/format';
-import { normalizeAlbumName, splitArtistNames } from '@/utils/id3Metadata';
+import { normalizeAlbumGroupKey, normalizeAlbumName, splitArtistNames } from '@/utils/id3Metadata';
 import {
   getResolvedSongMeta,
   queueSongMetadataResolution,
@@ -45,24 +45,36 @@ export function AlbumsPage() {
 
   useEffect(() => {
     const unsub = subscribeResolvedMeta(() => setMetaRev((v) => v + 1));
-    queueSongMetadataResolution(songs, 150);
+    queueSongMetadataResolution(songs, 400);
     return unsub;
   }, [songs]);
 
-  // Group strictly by CLEANED Movie / Album name (uses Firestore + automatic local metadata resolver
-  // so movies separate accurately even before Firestore quota resets!)
+  // Group strictly by canonical Movie / Album key (merges spacing, hyphens, years, OST,
+  // and excludes generic "Single" entries so every movie card holds ALL its songs together!)
   const groupedAlbums = useMemo<GroupedAlbum[]>(() => {
-    const map = new Map<string, GroupedAlbum & { artistSet: Set<string> }>();
+    const map = new Map<string, GroupedAlbum & { artistSet: Set<string>; songSet: Set<string> }>();
 
     for (const song of songs) {
       const resolved = getResolvedSongMeta(song);
       const albumTitle = normalizeAlbumName(resolved.album);
+      if (!albumTitle || albumTitle === 'Single') continue;
+      const key = normalizeAlbumGroupKey(albumTitle);
+      if (!key) continue;
       const artistsList = splitArtistNames(resolved.artist);
-      const key = albumTitle.toLowerCase();
       const existing = map.get(key);
       if (existing) {
-        existing.songs.push(song);
-        existing.totalDuration += song.duration || 0;
+        if (!existing.songSet.has(song.songId)) {
+          existing.songSet.add(song.songId);
+          existing.songs.push(song);
+          existing.totalDuration += song.duration || 0;
+        }
+        // Prefer the cleanest human-readable movie title without hyphens
+        if (
+          existing.title.includes('-') &&
+          !albumTitle.includes('-')
+        ) {
+          existing.title = albumTitle;
+        }
         for (const artistName of artistsList) {
           if (artistName !== 'Unknown Artist') existing.artistSet.add(artistName);
         }
@@ -71,7 +83,7 @@ export function AlbumsPage() {
         }
       } else {
         const albumDoc = albums.find(
-          (a) => normalizeAlbumName(a.title).toLowerCase() === key
+          (a) => normalizeAlbumGroupKey(a.title) === key
         );
         const artistSet = new Set<string>();
         for (const artistName of artistsList) {
@@ -82,6 +94,7 @@ export function AlbumsPage() {
           title: albumTitle,
           artists: [],
           artistSet,
+          songSet: new Set([song.songId]),
           artworkObjectKey: albumDoc?.artworkObjectKey || song.artworkObjectKey || null,
           songs: [song],
           totalDuration: song.duration || 0,
@@ -89,7 +102,7 @@ export function AlbumsPage() {
       }
     }
 
-    return Array.from(map.values()).map(({ artistSet, ...rest }) => ({
+    return Array.from(map.values()).map(({ artistSet, songSet: _songSet, ...rest }) => ({
       ...rest,
       artists: Array.from(artistSet).slice(0, 3),
     }));
