@@ -1,15 +1,15 @@
 {
-  "versionCode": 30,
-  "versionName": "1.21.0",
-  "title": "Full A-Z Songs, Synced Lyrics & Pro Player!",
+  "versionCode": 31,
+  "versionName": "1.22.0",
+  "title": "Accurate Movie Albums & Music Artists!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": true,
   "features": [
-    "All Songs now lists your full library in A-Z order with no 60-song limit",
-    "Checkboxes hidden until you tap Mark in a song's (...) menu — adds Select All bar at the top",
-    "Player now includes Queue | Song | Lyrics tabs with live synced LRCLIB lyrics (tap any line to jump!)",
-    "Added working Equalizer (5-band + presets), Sleep Timer, Volume slider, Playback Speed & A-B Loop inside player"
+    "Albums now group cleanly by normalized Movie/Album name (merges years, OST, [Tamil], and site junk into one card)",
+    "Artists now split multi-artist tracks cleanly and unify composer spellings (e.g. AR Rahman -> A.R. Rahman)",
+    "Removed 120/150 item limits on Albums and Artists so your entire library shows",
+    "Upgraded Fix Movie & Artist Tags in Cloud Storage: reads full ID3v2 headers up to 2 MB + verifies missing tags online"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }

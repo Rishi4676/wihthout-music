@@ -12,6 +12,7 @@ import { AddToPlaylistModal } from '@/components/music/AddToPlaylistModal';
 import { EmptyState } from '@/components/common/EmptyState';
 import { useDeleteSong } from '@/hooks/useDeleteSong';
 import { formatDuration } from '@/utils/format';
+import { normalizeAlbumName, splitArtistNames } from '@/utils/id3Metadata';
 import type { Song } from '@/types';
 
 interface GroupedArtist {
@@ -36,34 +37,43 @@ export function ArtistsPage() {
   const [queryText, setQueryText] = useState('');
   const [sortBy, setSortBy] = useState<'name' | 'count'>('count');
 
+  // Group by canonical individual music artists (splits "A, B & C", unifies "AR Rahman" -> "A.R. Rahman")
   const grouped = useMemo<GroupedArtist[]>(() => {
-    const map = new Map<string, Omit<GroupedArtist, 'albumCount'> & { albumSet: Set<string> }>();
+    const map = new Map<string, Omit<GroupedArtist, 'albumCount'> & { albumSet: Set<string>; songSet: Set<string> }>();
     for (const song of songs) {
-      const name = (song.artist || 'Unknown Artist').trim() || 'Unknown Artist';
-      const album = (song.album || '').trim().toLowerCase();
-      const key = name.toLowerCase();
-      const existing = map.get(key);
-      if (existing) {
-        existing.songs.push(song);
-        existing.totalDuration += song.duration || 0;
-        if (album && album !== 'single') existing.albumSet.add(album);
-        if (!existing.artworkObjectKey && song.artworkObjectKey) {
-          existing.artworkObjectKey = song.artworkObjectKey;
+      const artists = splitArtistNames(song.artist);
+      const cleanAlbum = normalizeAlbumName(song.album);
+      const albumKey = cleanAlbum !== 'Single' ? cleanAlbum.toLowerCase() : '';
+
+      for (const name of artists) {
+        const key = name.toLowerCase().replace(/[^a-z0-9\p{L}\p{N}]+/gu, '') || 'unknownartist';
+        const existing = map.get(key);
+        if (existing) {
+          if (!existing.songSet.has(song.songId)) {
+            existing.songSet.add(song.songId);
+            existing.songs.push(song);
+            existing.totalDuration += song.duration || 0;
+          }
+          if (albumKey) existing.albumSet.add(albumKey);
+          if (!existing.artworkObjectKey && song.artworkObjectKey) {
+            existing.artworkObjectKey = song.artworkObjectKey;
+          }
+        } else {
+          const albumSet = new Set<string>();
+          if (albumKey) albumSet.add(albumKey);
+          map.set(key, {
+            key,
+            name,
+            artworkObjectKey: song.artworkObjectKey || null,
+            songs: [song],
+            songSet: new Set([song.songId]),
+            albumSet,
+            totalDuration: song.duration || 0,
+          });
         }
-      } else {
-        const albumSet = new Set<string>();
-        if (album && album !== 'single') albumSet.add(album);
-        map.set(key, {
-          key,
-          name,
-          artworkObjectKey: song.artworkObjectKey || null,
-          songs: [song],
-          albumSet,
-          totalDuration: song.duration || 0,
-        });
       }
     }
-    return Array.from(map.values()).map(({ albumSet, ...rest }) => ({
+    return Array.from(map.values()).map(({ albumSet, songSet: _songSet, ...rest }) => ({
       ...rest,
       albumCount: albumSet.size,
     }));
@@ -73,8 +83,8 @@ export function ArtistsPage() {
     const q = queryText.trim().toLowerCase();
     const list = q ? grouped.filter((a) => a.name.toLowerCase().includes(q)) : grouped;
     return [...list].sort((a, b) => {
-      if (a.key === 'unknown artist' && b.key !== 'unknown artist') return 1;
-      if (b.key === 'unknown artist' && a.key !== 'unknown artist') return -1;
+      if (a.key === 'unknownartist' && b.key !== 'unknownartist') return 1;
+      if (b.key === 'unknownartist' && a.key !== 'unknownartist') return -1;
       if (sortBy === 'count') {
         return b.songs.length - a.songs.length || a.name.localeCompare(b.name);
       }
@@ -232,7 +242,7 @@ export function ArtistsPage() {
         />
       ) : (
         <div className="divide-y divide-white/[0.05] rounded-2xl border border-white/[0.06] bg-charcoal/50">
-          {filtered.slice(0, 150).map((artist) => (
+          {filtered.map((artist) => (
             <button
               key={artist.key}
               type="button"

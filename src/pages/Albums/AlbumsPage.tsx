@@ -12,6 +12,7 @@ import { AddToPlaylistModal } from '@/components/music/AddToPlaylistModal';
 import { EmptyState } from '@/components/common/EmptyState';
 import { useDeleteSong } from '@/hooks/useDeleteSong';
 import { formatDuration } from '@/utils/format';
+import { normalizeAlbumName, splitArtistNames } from '@/utils/id3Metadata';
 import type { Song } from '@/types';
 
 interface GroupedAlbum {
@@ -36,29 +37,33 @@ export function AlbumsPage() {
   const [editingSong, setEditingSong] = useState<Song | null>(null);
   const [playlistSong, setPlaylistSong] = useState<Song | null>(null);
 
-  // Group strictly by Movie / Album name (like Spotify & Apple Music) so soundtracks
-  // with multiple singers stay together in one clean movie album card!
+  // Group strictly by CLEANED Movie / Album name (collapses "(2023)", "[Tamil]", "OST", site junk)
+  // so every song from the same movie stays together in one accurate album card!
   const groupedAlbums = useMemo<GroupedAlbum[]>(() => {
     const map = new Map<string, GroupedAlbum & { artistSet: Set<string> }>();
 
     for (const song of songs) {
-      const albumTitle = (song.album || 'Single').trim() || 'Single';
-      const artistName = (song.artist || 'Unknown Artist').trim() || 'Unknown Artist';
+      const albumTitle = normalizeAlbumName(song.album);
+      const artistsList = splitArtistNames(song.artist);
       const key = albumTitle.toLowerCase();
       const existing = map.get(key);
       if (existing) {
         existing.songs.push(song);
         existing.totalDuration += song.duration || 0;
-        if (artistName !== 'Unknown Artist') existing.artistSet.add(artistName);
+        for (const artistName of artistsList) {
+          if (artistName !== 'Unknown Artist') existing.artistSet.add(artistName);
+        }
         if (!existing.artworkObjectKey && song.artworkObjectKey) {
           existing.artworkObjectKey = song.artworkObjectKey;
         }
       } else {
         const albumDoc = albums.find(
-          (a) => a.title.toLowerCase() === key
+          (a) => normalizeAlbumName(a.title).toLowerCase() === key
         );
         const artistSet = new Set<string>();
-        if (artistName !== 'Unknown Artist') artistSet.add(artistName);
+        for (const artistName of artistsList) {
+          if (artistName !== 'Unknown Artist') artistSet.add(artistName);
+        }
         map.set(key, {
           key,
           title: albumTitle,
@@ -258,12 +263,12 @@ export function AlbumsPage() {
         />
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-          {filteredAlbums.slice(0, 120).map((album) => (
+          {filteredAlbums.map((album) => (
             <button
               key={album.key}
               type="button"
               onClick={() => setActiveKey(album.key)}
-              className="surface-card group flex flex-col rounded-2xl p-3 text-left"
+              className="cv-row surface-card group flex flex-col rounded-2xl p-3 text-left"
             >
               <div className="relative aspect-square w-full overflow-hidden rounded-xl">
                 <ArtworkImage
