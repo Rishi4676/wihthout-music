@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Mic2, Play, Search, Shuffle } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLibrary } from '@/contexts/LibraryContext';
@@ -13,6 +13,11 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { useDeleteSong } from '@/hooks/useDeleteSong';
 import { formatDuration } from '@/utils/format';
 import { normalizeAlbumName, splitArtistNames } from '@/utils/id3Metadata';
+import {
+  getResolvedSongMeta,
+  queueSongMetadataResolution,
+  subscribeResolvedMeta,
+} from '@/services/storage/songMetadataResolver';
 import type { Song } from '@/types';
 
 interface GroupedArtist {
@@ -36,13 +41,22 @@ export function ArtistsPage() {
   const [visibleLimit, setVisibleLimit] = useState(60);
   const [queryText, setQueryText] = useState('');
   const [sortBy, setSortBy] = useState<'name' | 'count'>('count');
+  const [metaRev, setMetaRev] = useState(0);
 
-  // Group by canonical individual music artists (splits "A, B & C", unifies "AR Rahman" -> "A.R. Rahman")
+  useEffect(() => {
+    const unsub = subscribeResolvedMeta(() => setMetaRev((v) => v + 1));
+    queueSongMetadataResolution(songs, 150);
+    return unsub;
+  }, [songs]);
+
+  // Group by canonical individual music artists (uses Firestore + automatic local metadata resolver
+  // so real composers/artists appear even before Firestore quota resets!)
   const grouped = useMemo<GroupedArtist[]>(() => {
     const map = new Map<string, Omit<GroupedArtist, 'albumCount'> & { albumSet: Set<string>; songSet: Set<string> }>();
     for (const song of songs) {
-      const artists = splitArtistNames(song.artist);
-      const cleanAlbum = normalizeAlbumName(song.album);
+      const resolved = getResolvedSongMeta(song);
+      const artists = splitArtistNames(resolved.artist);
+      const cleanAlbum = normalizeAlbumName(resolved.album);
       const albumKey = cleanAlbum !== 'Single' ? cleanAlbum.toLowerCase() : '';
 
       for (const name of artists) {
@@ -77,7 +91,7 @@ export function ArtistsPage() {
       ...rest,
       albumCount: albumSet.size,
     }));
-  }, [songs]);
+  }, [songs, metaRev]);
 
   const filtered = useMemo(() => {
     const q = queryText.trim().toLowerCase();

@@ -35,6 +35,11 @@ import { useLibrary } from '@/contexts/LibraryContext';
 import { useToast } from '@/contexts/ToastContext';
 import { toggleSongFavorite } from '@/services/firestore/db';
 import { fetchSongLyrics, type SongLyrics } from '@/services/music/lyricsService';
+import {
+  getResolvedSongMeta,
+  queueSongMetadataResolution,
+  subscribeResolvedMeta,
+} from '@/services/storage/songMetadataResolver';
 import { ArtworkImage } from '@/components/common/ArtworkImage';
 import { AddToPlaylistModal } from '@/components/music/AddToPlaylistModal';
 import { EditSongModal } from '@/components/music/EditSongModal';
@@ -120,6 +125,7 @@ export function ExpandedPlayer() {
   const [customSleepMin, setCustomSleepMin] = useState('20');
   const [playlistSong, setPlaylistSong] = useState<Song | null>(null);
   const [editingSong, setEditingSong] = useState<Song | null>(null);
+  const [metaRev, setMetaRev] = useState(0);
 
   // Lyrics state
   const [lyrics, setLyrics] = useState<SongLyrics | null>(null);
@@ -128,7 +134,15 @@ export function ExpandedPlayer() {
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
 
   const liveSong = currentSong ? songMap.get(currentSong.songId) || currentSong : null;
+  void metaRev;
+  const resolvedMeta = liveSong ? getResolvedSongMeta(liveSong) : null;
   const effectiveDuration = duration > 0 ? duration : liveSong?.duration || 0;
+
+  useEffect(() => {
+    if (!liveSong) return;
+    queueSongMetadataResolution([liveSong], 1);
+    return subscribeResolvedMeta(() => setMetaRev((v) => v + 1));
+  }, [liveSong?.songId]);
   const progressPct = effectiveDuration > 0 ? Math.min(100, (currentTime / effectiveDuration) * 100) : 0;
 
   // Reset transient sheets when player closes
@@ -502,8 +516,12 @@ export function ExpandedPlayer() {
                     {liveSong.title}
                   </h2>
                   <p className="mt-1 truncate text-sm text-zinc-400">
-                    {liveSong.artist}
-                    {liveSong.album && liveSong.album !== 'Single' ? ` · ${liveSong.album}` : ''}
+                    {resolvedMeta?.artist || liveSong.artist}
+                    {resolvedMeta?.album && resolvedMeta.album !== 'Single'
+                      ? ` · ${resolvedMeta.album}`
+                      : liveSong.album && liveSong.album !== 'Single'
+                        ? ` · ${liveSong.album}`
+                        : ''}
                   </p>
                 </div>
 

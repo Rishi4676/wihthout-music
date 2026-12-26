@@ -89,10 +89,21 @@ export default {
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
     try {
-      const isMaintenance = env.MAINTENANCE_MODE?.toLowerCase() === 'true';
-      const maintenanceMessage =
-        env.MAINTENANCE_MESSAGE ||
-        'WITHOUT is currently updating. Music playback is paused briefly — please check back in a moment.';
+      // Automatic monthly 1-day maintenance window (1st of every month, IST)
+      // plus manual override via MAINTENANCE_MODE=true.
+      const istOffsetMs = 5.5 * 60 * 60 * 1000;
+      const nowIst = new Date(Date.now() + istOffsetMs);
+      const isMonthlyMaintenanceDay = nowIst.getUTCDate() === 1;
+      const nextAvailableAt = isMonthlyMaintenanceDay
+        ? Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), 2, 0, 0, 0) - istOffsetMs
+        : null;
+
+      const isManualMaintenance = env.MAINTENANCE_MODE?.toLowerCase() === 'true';
+      const isMaintenance = isManualMaintenance || isMonthlyMaintenanceDay;
+      const maintenanceMessage = isManualMaintenance
+        ? env.MAINTENANCE_MESSAGE ||
+          'WITHOUT is currently updating. Music playback is paused briefly — please check back in a moment.'
+        : 'WITHOUT is performing its automatic monthly maintenance day to optimize speed, efficiency, and reliability. Normal playback resumes automatically tomorrow (IST).';
 
       // Public health check (also exposes live maintenance flag for installed Web & Android apps)
       if (request.method === 'GET' && path === '/health') {
@@ -101,6 +112,8 @@ export default {
           {
             ok: !isMaintenance,
             maintenance: isMaintenance,
+            maintenanceType: isManualMaintenance ? 'manual' : isMonthlyMaintenanceDay ? 'monthly' : null,
+            nextAvailableAt,
             maintenanceMessage: isMaintenance ? maintenanceMessage : null,
             service: 'without-api',
             provider,

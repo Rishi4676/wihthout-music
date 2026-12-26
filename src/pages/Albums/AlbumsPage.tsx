@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Disc3, Play, Search, Shuffle } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLibrary } from '@/contexts/LibraryContext';
@@ -13,6 +13,11 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { useDeleteSong } from '@/hooks/useDeleteSong';
 import { formatDuration } from '@/utils/format';
 import { normalizeAlbumName, splitArtistNames } from '@/utils/id3Metadata';
+import {
+  getResolvedSongMeta,
+  queueSongMetadataResolution,
+  subscribeResolvedMeta,
+} from '@/services/storage/songMetadataResolver';
 import type { Song } from '@/types';
 
 interface GroupedAlbum {
@@ -36,15 +41,23 @@ export function AlbumsPage() {
   const [sortBy, setSortBy] = useState<'title' | 'count'>('count');
   const [editingSong, setEditingSong] = useState<Song | null>(null);
   const [playlistSong, setPlaylistSong] = useState<Song | null>(null);
+  const [metaRev, setMetaRev] = useState(0);
 
-  // Group strictly by CLEANED Movie / Album name (collapses "(2023)", "[Tamil]", "OST", site junk)
-  // so every song from the same movie stays together in one accurate album card!
+  useEffect(() => {
+    const unsub = subscribeResolvedMeta(() => setMetaRev((v) => v + 1));
+    queueSongMetadataResolution(songs, 150);
+    return unsub;
+  }, [songs]);
+
+  // Group strictly by CLEANED Movie / Album name (uses Firestore + automatic local metadata resolver
+  // so movies separate accurately even before Firestore quota resets!)
   const groupedAlbums = useMemo<GroupedAlbum[]>(() => {
     const map = new Map<string, GroupedAlbum & { artistSet: Set<string> }>();
 
     for (const song of songs) {
-      const albumTitle = normalizeAlbumName(song.album);
-      const artistsList = splitArtistNames(song.artist);
+      const resolved = getResolvedSongMeta(song);
+      const albumTitle = normalizeAlbumName(resolved.album);
+      const artistsList = splitArtistNames(resolved.artist);
       const key = albumTitle.toLowerCase();
       const existing = map.get(key);
       if (existing) {
@@ -80,7 +93,7 @@ export function AlbumsPage() {
       ...rest,
       artists: Array.from(artistSet).slice(0, 3),
     }));
-  }, [songs, albums]);
+  }, [songs, albums, metaRev]);
 
   const filteredAlbums = useMemo(() => {
     const q = queryText.trim().toLowerCase();

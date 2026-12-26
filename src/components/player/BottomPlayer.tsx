@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Heart,
   ListMusic,
@@ -18,6 +19,11 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useLibrary } from '@/contexts/LibraryContext';
 import { useToast } from '@/contexts/ToastContext';
 import { toggleSongFavorite } from '@/services/firestore/db';
+import {
+  getResolvedSongMeta,
+  queueSongMetadataResolution,
+  subscribeResolvedMeta,
+} from '@/services/storage/songMetadataResolver';
 import { ArtworkImage } from '@/components/common/ArtworkImage';
 import { formatDuration } from '@/utils/format';
 import { cn } from '@/utils/cn';
@@ -49,10 +55,19 @@ export function BottomPlayer() {
     setQueueOpen,
   } = usePlayer();
   const { currentTime, duration } = usePlayerTime();
+  const [metaRev, setMetaRev] = useState(0);
+
+  useEffect(() => {
+    if (!currentSong) return;
+    queueSongMetadataResolution([currentSong], 1);
+    return subscribeResolvedMeta(() => setMetaRev((v) => v + 1));
+  }, [currentSong?.songId]);
 
   if (!currentSong) return null;
 
   const liveSong = songMap.get(currentSong.songId) || currentSong;
+  void metaRev;
+  const resolvedMeta = getResolvedSongMeta(liveSong);
   const effectiveDuration = duration > 0 ? duration : liveSong.duration || 0;
   const progressPct = effectiveDuration > 0 ? Math.min(100, (currentTime / effectiveDuration) * 100) : 0;
 
@@ -104,7 +119,7 @@ export function BottomPlayer() {
               {liveSong.title}
             </button>
             <p className="truncate text-xs text-zinc-400">
-              {isRefreshingUrl ? 'Refreshing stream...' : liveSong.artist}
+              {isRefreshingUrl ? 'Refreshing stream...' : resolvedMeta.artist}
             </p>
           </div>
 

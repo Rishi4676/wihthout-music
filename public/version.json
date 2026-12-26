@@ -1,15 +1,15 @@
 {
-  "versionCode": 33,
-  "versionName": "1.23.0",
-  "title": "Notification Cover Art, Better Lyrics & Sleek Player!",
+  "versionCode": 34,
+  "versionName": "1.24.0",
+  "title": "Auto Movie Albums, Artists & Monthly Maintenance!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": true,
   "features": [
-    "Fixed Android notification & lock-screen cover art permanently — pushes both embedded Drive art and online HTTPS covers live via Media3",
-    "Zero-delay track start + prefetches next track artwork in background for instant skipping & efficiency",
-    "Fixed lyrics search for hyphenated & duplicate-numbered titles (like Engadi-Porandha (1)) with multi-step fallback",
-    "Polished sleek 4px player seek bar & fixed speed badge label (1.0 instead of 1.)"
+    "Albums, Artists, Bottom Player & Full Player now resolve real Movie & Music Artist names automatically in-app (zero Firestore quota used!)",
+    "Automatic monthly 1-day maintenance window (1st of every month, IST) with automatic stale-cache cleanup for fast, reliable performance",
+    "All v1.23.0 upgrades included permanently: live Android notification cover art, synced lyrics fix, A-Z Songs, Mark/Select All, EQ, Speed & Sleep Timer",
+    "No more manual maintenance triggers needed — WITHOUT optimizes itself cleanly every month"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }
