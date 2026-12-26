@@ -1,15 +1,15 @@
 {
-  "versionCode": 28,
-  "versionName": "1.19.0",
-  "title": "Fixed Song Menu, Movie Albums & Artists!",
+  "versionCode": 29,
+  "versionName": "1.20.0",
+  "title": "Automatic Song Cover Art!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": true,
   "features": [
-    "Fixed (...) song menu hiding behind songs — now a clean bottom sheet on mobile & smart popover on web",
-    "Enabled Firestore persistent cache (up to 500x fewer daily reads — stops Quota Exceeded errors!)",
-    "Albums now group cleanly by Movie/Album name with search & sort, plus Music Artist search & movie counts",
-    "Added Fix Movie & Artist Tags in Cloud Storage + auto ID3 movie/composer extraction on upload"
+    "Automatically extracts embedded cover art from song files (MP3 ID3v2, FLAC, M4A) via lightweight header Range reads",
+    "Falls back to matching high-res online album artwork when a song has no uploaded or embedded cover",
+    "Retries Google Drive cover art automatically after reconnecting Drive without needing a reload",
+    "Viewport-lazy loading & URL caching keep 1,000+ song lists smooth with zero playback impact"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }

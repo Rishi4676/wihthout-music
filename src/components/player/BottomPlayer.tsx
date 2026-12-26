@@ -87,6 +87,8 @@ export function BottomPlayer() {
             <ArtworkImage
               objectKey={liveSong.artworkObjectKey}
               src={currentArtworkUrl}
+              song={liveSong}
+              eager
               alt={liveSong.title}
               fallbackText={liveSong.album || liveSong.title}
               className="h-11 w-11 rounded-xl lg:h-12 lg:w-12"

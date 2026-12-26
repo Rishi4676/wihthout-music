@@ -243,6 +243,30 @@ function extractMp4Artwork(bytes: Uint8Array): File | null {
 }
 
 /**
+ * Returns the full ID3v2 header byte length (including the 10-byte prefix) when
+ * `bytes` starts with an ID3v2 tag, or null if not an ID3v2 stream.
+ */
+export function getRequiredId3HeaderBytes(bytes: Uint8Array): number | null {
+  if (bytes.length < 10 || readAscii(bytes, 0, 3) !== 'ID3') return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tagSize = readSyncSafeUint32(view, 6);
+  if (tagSize <= 0) return null;
+  return 10 + tagSize;
+}
+
+/**
+ * Extracts raw embedded cover art bytes from an audio header chunk (MP3, FLAC, M4A)
+ * without canvas re-compression. Fast for in-memory blob display.
+ */
+export function extractRawEmbeddedArtwork(bytes: Uint8Array): File | null {
+  try {
+    return extractId3Artwork(bytes) || extractFlacArtwork(bytes) || extractMp4Artwork(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Extracts embedded album artwork from an audio file (MP3, FLAC, M4A) without external dependencies.
  * Reads only the leading portion (up to 8 MB) for speed and low memory usage.
  */
@@ -252,8 +276,7 @@ export async function extractEmbeddedArtwork(file: File): Promise<File | null> {
     const buffer = await file.slice(0, sliceSize).arrayBuffer();
     const bytes = new Uint8Array(buffer);
 
-    const extracted =
-      extractId3Artwork(bytes) || extractFlacArtwork(bytes) || extractMp4Artwork(bytes);
+    const extracted = extractRawEmbeddedArtwork(bytes);
 
     if (!extracted) return null;
     return await compressArtworkToJpeg(extracted, 512, 0.84);

@@ -288,6 +288,7 @@ export const SongRow = memo(function SongRow({
           <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg sm:h-10 sm:w-10">
             <ArtworkImage
               objectKey={song.artworkObjectKey}
+              song={song}
               alt={song.title}
               fallbackText={song.album || song.title}
               className="h-full w-full"
@@ -405,6 +406,8 @@ export const SongRow = memo(function SongRow({
                 <div className="mb-3 flex items-center gap-3 border-b border-white/[0.07] pb-3">
                   <ArtworkImage
                     objectKey={song.artworkObjectKey}
+                    song={song}
+                    eager
                     alt={song.title}
                     fallbackText={song.album || song.title}
                     className="h-12 w-12 shrink-0 rounded-xl"

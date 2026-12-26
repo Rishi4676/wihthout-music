@@ -1019,6 +1019,59 @@ export async function fetchDriveAudioBlobUrl(objectKeyOrId: string): Promise<str
   return url;
 }
 
+export async function fetchDriveRangeBytes(
+  objectKeyOrId: string,
+  start: number,
+  end: number,
+  maxBytes = 2 * 1024 * 1024
+): Promise<ArrayBuffer | null> {
+  const fileId = extractGdriveFileId(objectKeyOrId);
+  if (!fileId || start < 0 || end < start || end - start + 1 > maxBytes) return null;
+
+  return runWithArtworkSlot(async () => {
+    let token = await tryGetDriveTokenSilently(false);
+    if (!token) return null;
+    try {
+      const rangeHeader = `bytes=${start}-${end}`;
+      for (let attempt = 0; attempt <= 1; attempt += 1) {
+        let res = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+          { headers: { Authorization: `Bearer ${token}`, Range: rangeHeader } }
+        );
+        if (res.status === 401) {
+          const refreshed = await tryGetDriveTokenSilently(true);
+          if (!refreshed) return null;
+          token = refreshed;
+          res = await fetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+            { headers: { Authorization: `Bearer ${token}`, Range: rangeHeader } }
+          );
+        }
+        if (res.status === 206) {
+          return await res.arrayBuffer();
+        }
+        if (res.ok) {
+          const len = Number(res.headers.get('content-length') || 0);
+          if (len > 0 && len <= maxBytes) {
+            return await res.arrayBuffer();
+          }
+          // Server ignored Range for a large file — cancel body download immediately.
+          void res.body?.cancel().catch(() => undefined);
+          return null;
+        }
+        if (isRetryableDriveStatus(res.status) && attempt < 1) {
+          await sleep(500);
+          continue;
+        }
+        return null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+}
+
 export async function fetchDriveArtworkBlobUrl(objectKeyOrId: string): Promise<string | null> {
   const fileId = extractGdriveFileId(objectKeyOrId);
   const cached = blobArtworkCache.get(fileId);

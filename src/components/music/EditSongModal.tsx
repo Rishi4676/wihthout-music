@@ -124,6 +124,8 @@ export function EditSongModal({ song, onClose }: EditSongModalProps) {
                   <ArtworkImage
                     objectKey={artworkPreview ? null : song.artworkObjectKey}
                     src={artworkPreview}
+                    song={artworkPreview ? null : song}
+                    eager
                     alt={song.title}
                     fallbackText={song.album || song.title}
                     className="h-20 w-20"

@@ -127,6 +127,8 @@ export function ExpandedPlayer() {
               <ArtworkImage
                 objectKey={liveSong.artworkObjectKey}
                 src={currentArtworkUrl}
+                song={liveSong}
+                eager
                 alt={liveSong.title}
                 fallbackText={liveSong.album || liveSong.title}
                 className="h-full w-full"

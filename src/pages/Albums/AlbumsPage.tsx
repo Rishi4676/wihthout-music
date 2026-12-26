@@ -130,6 +130,8 @@ export function AlbumsPage() {
         <div className="flex flex-col gap-5 rounded-3xl border border-white/[0.08] bg-charcoal/70 p-5 sm:flex-row sm:items-end sm:p-6">
           <ArtworkImage
             objectKey={activeAlbum.artworkObjectKey}
+            song={activeAlbum.songs[0]}
+            eager
             alt={activeAlbum.title}
             fallbackText={activeAlbum.title}
             className="h-32 w-32 sm:h-40 sm:w-40 shrink-0 rounded-2xl shadow-surface"
@@ -266,6 +268,7 @@ export function AlbumsPage() {
               <div className="relative aspect-square w-full overflow-hidden rounded-xl">
                 <ArtworkImage
                   objectKey={album.artworkObjectKey}
+                  song={album.songs[0]}
                   alt={album.title}
                   fallbackText={album.title}
                   className="h-full w-full transition-transform duration-300 group-hover:scale-105"

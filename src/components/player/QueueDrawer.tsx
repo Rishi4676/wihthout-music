@@ -106,6 +106,7 @@ export function QueueDrawer() {
                         >
                           <ArtworkImage
                             objectKey={song.artworkObjectKey}
+                            song={song}
                             alt={song.title}
                             fallbackText={song.title}
                             className="h-10 w-10 shrink-0 rounded-lg"

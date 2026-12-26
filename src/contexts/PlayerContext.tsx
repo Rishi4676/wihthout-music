@@ -7,7 +7,7 @@ import {
   invalidateStreamUrl,
   prefetchStreamUrls,
 } from '@/services/music/streamUrlCache';
-import { resolveArtworkUrl } from '@/services/storage/artworkCache';
+import { resolveSongArtworkUrl } from '@/services/storage/artworkCache';
 import {
   ensureDriveToken,
   fetchDriveAudioBlobUrl,
@@ -379,7 +379,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       // Resolve artwork URL in parallel (non-blocking)
       const fallbackArtUrl = `${window.location.origin}/default-cover-512.png`;
-      const artworkPromise = resolveArtworkUrl(song.artworkObjectKey, getIdToken).then((art) => {
+      const artworkPromise = resolveSongArtworkUrl(song, getIdToken).then((art) => {
         if (playRequestIdRef.current === reqId && currentSongRef.current?.songId === song.songId) {
           setCurrentArtworkUrl(art);
         }

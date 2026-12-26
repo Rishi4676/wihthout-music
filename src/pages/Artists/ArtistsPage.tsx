@@ -111,6 +111,8 @@ export function ArtistsPage() {
         <div className="flex flex-col gap-5 rounded-3xl border border-white/[0.08] bg-charcoal/70 p-5 sm:flex-row sm:items-end sm:p-6">
           <ArtworkImage
             objectKey={active.artworkObjectKey}
+            song={active.songs[0]}
+            eager
             alt={active.name}
             fallbackText={active.name}
             className="h-24 w-24 sm:h-28 sm:w-28 shrink-0 rounded-full border border-white/10 shadow-surface"
@@ -239,6 +241,7 @@ export function ArtistsPage() {
             >
               <ArtworkImage
                 objectKey={artist.artworkObjectKey}
+                song={artist.songs[0]}
                 alt={artist.name}
                 fallbackText={artist.name}
                 className="h-12 w-12 shrink-0 rounded-full"

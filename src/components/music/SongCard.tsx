@@ -37,6 +37,7 @@ export function SongCard({ song, queueContext, onFavorite }: SongCardProps) {
       <div className="relative aspect-square w-full overflow-hidden rounded-xl">
         <ArtworkImage
           objectKey={song.artworkObjectKey}
+          song={song}
           alt={song.title}
           fallbackText={song.album || song.title}
           className="h-full w-full transition-transform duration-300 group-hover:scale-105"
