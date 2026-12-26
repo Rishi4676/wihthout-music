@@ -1,15 +1,15 @@
 {
-  "versionCode": 31,
-  "versionName": "1.22.0",
-  "title": "Accurate Movie Albums & Music Artists!",
+  "versionCode": 32,
+  "versionName": "1.22.1",
+  "title": "Fixed Storage Error & Movie Tag Extraction!",
   "apkUrl": "https://github.com/Rishi4676/wihthout-music/releases/download/latest/WITHOUT-android.apk",
   "downloadPage": "https://without-music.pages.dev/download",
   "forceUpdate": true,
   "features": [
-    "Albums now group cleanly by normalized Movie/Album name (merges years, OST, [Tamil], and site junk into one card)",
-    "Artists now split multi-artist tracks cleanly and unify composer spellings (e.g. AR Rahman -> A.R. Rahman)",
-    "Removed 120/150 item limits on Albums and Artists so your entire library shows",
-    "Upgraded Fix Movie & Artist Tags in Cloud Storage: reads full ID3v2 headers up to 2 MB + verifies missing tags online"
+    "Fixed Cloud Storage 'Failed to read user profile from Firestore' error — now shows live Backblaze B2 usage even if daily Firestore quota is reached",
+    "Added Worker caching (10-15 min) + OAuth 401 retry to drastically cut daily Firestore reads",
+    "Clear daily quota message instead of misleading Worker error when Spark 50,000 reads/day cap is reached",
+    "Fixed hyphenated song titles (like Arabu-Naade) and (From \"Movie\") soundtrack extraction for exact movie album & artist matching"
   ],
   "notes": "Updates directly inside WITHOUT — no browser, no uninstall needed!"
 }

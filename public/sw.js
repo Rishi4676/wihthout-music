@@ -1,6 +1,6 @@
 // App-shell-only service worker for PWA installability.
 // IMPORTANT: Never caches audio streams, signed playback URLs, or private API responses.
-const SHELL_CACHE = 'without-shell-v22';
+const SHELL_CACHE = 'without-shell-v23';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

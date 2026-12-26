@@ -4,6 +4,7 @@ import {
   deleteSongDocument,
   getSongDocument,
   getUserDocument,
+  invalidateUserFirestoreCache,
   listUserCollectionDocs,
   listUserSongsFromFirestore,
   updateSongArtworkKey,
@@ -409,7 +410,8 @@ export default {
         });
 
         const usage = await computeUserStorageUsage(env, user.uid);
-        await updateUserStorageUsed(env, user.uid, usage.totalBytes);
+        invalidateUserFirestoreCache(user.uid);
+        await updateUserStorageUsed(env, user.uid, usage.totalBytes).catch(() => undefined);
 
         return jsonResponse(
           {
@@ -565,8 +567,9 @@ export default {
 
         await Promise.allSettled(deleteTasks);
         songKeyCache.delete(`${user.uid}:${songId}`);
+        invalidateUserFirestoreCache(user.uid);
 
-        const profile = await getUserDocument(env, user.uid);
+        const profile = await getUserDocument(env, user.uid).catch(() => null);
         const currentUsed =
           typeof profile?.storageUsed === 'number' && profile.storageUsed > 0
             ? profile.storageUsed
@@ -577,20 +580,37 @@ export default {
         return jsonResponse({ ok: true, songId, storageUsed: nextUsed }, 200, cors);
       }
 
-      // 10. GET /v1/storage/summary
+      // 10. GET /v1/storage/summary (resilient: never fails if Firestore daily read quota is hit!)
       if (request.method === 'GET' && path === '/v1/storage/summary') {
-        const [usage, profile, songs] = await Promise.all([
-          computeUserStorageUsage(env, user.uid),
-          getUserDocument(env, user.uid),
-          listUserSongsFromFirestore(env, user.uid),
-        ]);
+        const usage = await computeUserStorageUsage(env, user.uid);
+        let quotaLimited = false;
+        let profile: Record<string, unknown> | null = null;
+        let songs: Array<Record<string, unknown>> = [];
+
+        try {
+          profile = await getUserDocument(env, user.uid, true);
+        } catch (err) {
+          if (err instanceof HttpError && err.code === 'FIRESTORE_QUOTA_EXCEEDED') {
+            quotaLimited = true;
+          }
+        }
+
+        if (!quotaLimited) {
+          try {
+            songs = await listUserSongsFromFirestore(env, user.uid, true);
+          } catch {
+            quotaLimited = true;
+          }
+        }
 
         const quota =
           typeof profile?.storageQuota === 'number' && profile.storageQuota > 0
             ? profile.storageQuota
             : defaultQuota;
 
-        await updateUserStorageUsed(env, user.uid, usage.totalBytes, quota).catch(() => undefined);
+        if (!quotaLimited) {
+          await updateUserStorageUsed(env, user.uid, usage.totalBytes, quota).catch(() => undefined);
+        }
 
         const recentUploads = songs
           .map((s) => ({
@@ -611,14 +631,17 @@ export default {
           {
             storageUsed: usage.totalBytes,
             storageQuota: quota,
-            totalSongs: songs.length,
+            totalSongs: songs.length > 0 ? songs.length : usage.audioCount,
             totalAudioFiles: usage.audioCount,
             freeTierTargetBytes: defaultQuota,
             remainingBytes,
             usagePercent,
             recentUploads,
             reconciledAt: Date.now(),
-            bucketNote: `Calculated directly from private ${providerLabel} objects under your user prefix. Free tier (10 GB) applies account-wide.`,
+            quotaLimited,
+            bucketNote: quotaLimited
+              ? `Live ${providerLabel} usage verified. Daily Firestore free read limit (50,000/day) is temporarily reached and resets at midnight PT (~1:30 PM IST).`
+              : `Calculated directly from private ${providerLabel} objects under your user prefix. Free tier (10 GB) applies account-wide.`,
           },
           200,
           cors

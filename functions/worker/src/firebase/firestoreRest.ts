@@ -7,6 +7,50 @@ interface CachedAccessToken {
 }
 
 let cachedToken: CachedAccessToken | null = null;
+const USER_DOC_CACHE_TTL_MS = 10 * 60_000; // 10 min isolate cache (cuts Firestore reads sharply)
+const USER_SONGS_CACHE_TTL_MS = 15 * 60_000; // 15 min isolate cache for /v1/storage/summary
+const userDocCache = new Map<string, { data: Record<string, unknown> | null; expiresAt: number }>();
+const userSongsCache = new Map<string, { data: Array<Record<string, unknown>>; expiresAt: number }>();
+
+export function invalidateUserFirestoreCache(uid: string): void {
+  userDocCache.delete(uid);
+  userSongsCache.delete(uid);
+}
+
+function throwFirestoreError(status: number, action: string, detailText = ''): never {
+  if (status === 429 || /RESOURCE_EXHAUSTED|Quota exceeded/i.test(detailText)) {
+    throw new HttpError(
+      429,
+      'Daily Firestore free read quota (50,000/day) is temporarily reached. It resets automatically at midnight PT (~1:30 PM IST). Your Google Drive songs keep playing normally.',
+      'FIRESTORE_QUOTA_EXCEEDED'
+    );
+  }
+  const snippet = detailText ? ` (${detailText.slice(0, 140)})` : '';
+  throw new HttpError(502, `Failed to ${action} (HTTP ${status})${snippet}.`, 'FIRESTORE_READ_FAILED');
+}
+
+async function fetchWithOAuthRetry(env: Env, url: string, init: RequestInit = {}): Promise<Response> {
+  let token = await getGoogleAccessToken(env);
+  let res = await fetch(url, {
+    ...init,
+    headers: {
+      ...(init.headers || {}),
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (res.status === 401) {
+    cachedToken = null;
+    token = await getGoogleAccessToken(env);
+    res = await fetch(url, {
+      ...init,
+      headers: {
+        ...(init.headers || {}),
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  }
+  return res;
+}
 
 function normalizePrivateKey(raw: string): string {
   return raw.replace(/\\n/g, '\n').trim();
@@ -148,13 +192,11 @@ export async function getSongDocument(
   uid: string,
   songId: string
 ): Promise<Record<string, unknown> | null> {
-  const token = await getGoogleAccessToken(env);
-  const res = await fetch(docUrl(env, `users/${uid}/songs/${songId}`), {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const res = await fetchWithOAuthRetry(env, docUrl(env, `users/${uid}/songs/${songId}`));
   if (res.status === 404) return null;
   if (!res.ok) {
-    throw new HttpError(502, 'Failed to read song metadata from Firestore.', 'FIRESTORE_READ_FAILED');
+    const errText = await res.text().catch(() => '');
+    throwFirestoreError(res.status, 'read song metadata from Firestore', errText);
   }
   const doc = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
   return fromFirestoreDoc(doc);
@@ -202,18 +244,28 @@ export async function updateSongArtworkKey(
 
 export async function getUserDocument(
   env: Env,
-  uid: string
+  uid: string,
+  useCache = true
 ): Promise<Record<string, unknown> | null> {
-  const token = await getGoogleAccessToken(env);
-  const res = await fetch(docUrl(env, `users/${uid}`), {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (res.status === 404) return null;
+  if (useCache) {
+    const hit = userDocCache.get(uid);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.data;
+    }
+  }
+  const res = await fetchWithOAuthRetry(env, docUrl(env, `users/${uid}`));
+  if (res.status === 404) {
+    userDocCache.set(uid, { data: null, expiresAt: Date.now() + USER_DOC_CACHE_TTL_MS });
+    return null;
+  }
   if (!res.ok) {
-    throw new HttpError(502, 'Failed to read user profile from Firestore.', 'FIRESTORE_READ_FAILED');
+    const errText = await res.text().catch(() => '');
+    throwFirestoreError(res.status, 'read user profile from Firestore', errText);
   }
   const doc = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
-  return fromFirestoreDoc(doc);
+  const parsed = fromFirestoreDoc(doc);
+  userDocCache.set(uid, { data: parsed, expiresAt: Date.now() + USER_DOC_CACHE_TTL_MS });
+  return parsed;
 }
 
 export async function updateUserStorageUsed(
@@ -254,7 +306,6 @@ export async function listUserCollectionDocs(
   uid: string,
   subcollection: string
 ): Promise<Array<Record<string, unknown>>> {
-  const token = await getGoogleAccessToken(env);
   const results: Array<Record<string, unknown>> = [];
   let pageToken: string | undefined;
 
@@ -263,9 +314,7 @@ export async function listUserCollectionDocs(
     url.searchParams.set('pageSize', '200');
     if (pageToken) url.searchParams.set('pageToken', pageToken);
 
-    const res = await fetch(url.toString(), {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await fetchWithOAuthRetry(env, url.toString());
     if (!res.ok) break;
     const data = (await res.json()) as {
       documents?: Array<{ fields?: Record<string, Record<string, unknown>> }>;
@@ -282,7 +331,18 @@ export async function listUserCollectionDocs(
 
 export async function listUserSongsFromFirestore(
   env: Env,
-  uid: string
+  uid: string,
+  useCache = true
 ): Promise<Array<Record<string, unknown>>> {
-  return listUserCollectionDocs(env, uid, 'songs');
+  if (useCache) {
+    const hit = userSongsCache.get(uid);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.data;
+    }
+  }
+  const docs = await listUserCollectionDocs(env, uid, 'songs');
+  if (docs.length > 0) {
+    userSongsCache.set(uid, { data: docs, expiresAt: Date.now() + USER_SONGS_CACHE_TTL_MS });
+  }
+  return docs;
 }

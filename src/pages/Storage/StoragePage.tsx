@@ -205,7 +205,15 @@ export function StoragePage() {
         toast.info('Tags already clean', `Checked ${result.scanned} tracks — no missing movie/artist tags found.`);
       }
     } catch (err) {
-      toast.error('Tag scan failed', err instanceof Error ? err.message : undefined);
+      const msg = err instanceof Error ? err.message : '';
+      if (/quota|resource-exhausted|429/i.test(msg)) {
+        toast.warning(
+          'Daily Firestore limit reached',
+          'Free 50,000 reads/day resets at ~1:30 PM IST. Tap Fix Movie & Artist Tags again after reset.'
+        );
+      } else {
+        toast.error('Tag scan failed', msg || undefined);
+      }
     } finally {
       setFixingMeta(false);
       setMetaProgress(null);
@@ -354,12 +362,31 @@ export function StoragePage() {
         <div className="flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200 leading-relaxed">
           <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
           <div>
-            <p className="font-semibold">Live Storage Reconciliation Unavailable</p>
-            <p className="mt-1 text-amber-200/80">{error}</p>
-            <p className="mt-1 text-amber-200/70">
-              No fake or hardcoded storage values are shown. Configure and deploy the Cloudflare Worker to inspect real cloud usage.
-            </p>
+            {/quota|resource-exhausted|429/i.test(error) ? (
+              <>
+                <p className="font-semibold">Daily Free Firestore Limit Reached</p>
+                <p className="mt-1 text-amber-200/80">{error}</p>
+                <p className="mt-1 text-amber-200/70">
+                  Your Cloudflare Worker and Google Drive are working normally. Limits reset automatically at midnight PT (~1:30 PM IST).
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="font-semibold">Live Storage Reconciliation Unavailable</p>
+                <p className="mt-1 text-amber-200/80">{error}</p>
+                <p className="mt-1 text-amber-200/70">
+                  No fake or hardcoded storage values are shown. Retry in a moment.
+                </p>
+              </>
+            )}
           </div>
+        </div>
+      )}
+
+      {!error && summary?.quotaLimited && (
+        <div className="flex items-start gap-3 rounded-2xl border border-blue-500/25 bg-blue-500/10 p-3.5 text-xs text-blue-200 leading-relaxed">
+          <Info className="h-4 w-4 shrink-0 mt-0.5" />
+          <p>{summary.bucketNote}</p>
         </div>
       )}
 

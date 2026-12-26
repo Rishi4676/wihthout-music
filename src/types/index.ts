@@ -134,6 +134,7 @@ export interface StorageSummary {
   }>;
   reconciledAt: number;
   bucketNote: string;
+  quotaLimited?: boolean;
 }
 
 export interface SignedUrlResponse {

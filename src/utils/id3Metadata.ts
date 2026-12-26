@@ -87,16 +87,32 @@ export function cleanMusicTag(raw: string | null | undefined, maxLen = 200): str
 }
 
 /**
+ * Extracts the real Movie name from soundtrack labels like:
+ * `Arabu Naade (From "Thottal Poo Malarum") - Single` -> `Thottal Poo Malarum`
+ */
+export function extractMovieFromParens(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const match = raw.match(/[\[(]\s*from\s+["'“”]?([^"'“”)\]]+)["'“”]?\s*[\])]/i);
+  if (!match || !match[1]) return null;
+  const cleaned = cleanMusicTag(match[1], 140);
+  if (!cleaned || isJunkTag(cleaned) || cleaned.length < 2) return null;
+  return cleaned;
+}
+
+/**
  * Normalizes a Movie / Album name so variants like:
- * "Leo (2023)", "Leo [Tamil]", "Leo (Original Motion Picture Soundtrack)", "Leo - MassTamilan.com"
- * all collapse cleanly into "Leo".
+ * "Leo (2023)", "Leo [Tamil]", "Leo (Original Motion Picture Soundtrack)", "Leo - MassTamilan.com",
+ * `Arabu Naade (From "Thottal Poo Malarum") - Single`
+ * all collapse cleanly into the exact movie name.
  */
 export function normalizeAlbumName(raw: string | null | undefined): string {
+  const fromMovie = extractMovieFromParens(raw);
+  if (fromMovie) return fromMovie;
+
   const base = cleanMusicTag(raw, 200);
   if (!base) return 'Single';
 
   let s = base
-    .replace(/\(from\s+["']?([^"')]+)["']?\)/gi, '$1')
     .replace(ALBUM_NOISE_RE, ' ')
     .replace(ALBUM_TRAILING_NOISE_RE, '')
     .replace(/\s*\(\s*\)\s*/g, ' ')
@@ -156,6 +172,7 @@ export function cleanTrackTitleForSearch(raw: string | null | undefined): string
     .replace(/\(from\s+["']?([^"')]+)["']?\)/gi, ' $1 ')
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/\((?:remix|official|lyric|audio|video|hd|hq|tamil|hindi|telugu|malayalam|kannada|ost)[^)]*\)/gi, ' ')
+    .replace(/[_-]+/g, ' ')
     .trim();
   return cleanMusicTag(stripped, 140);
 }

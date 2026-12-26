@@ -9,6 +9,7 @@ import { sanitizeSongField } from '@/services/firestore/db';
 import {
   cleanMusicTag,
   cleanTrackTitleForSearch,
+  extractMovieFromParens,
   getId3v2HeaderSize,
   isJunkTag,
   normalizeAlbumName,
@@ -133,7 +134,15 @@ async function lookupMovieAndArtistOnline(params: {
 
       if (score > bestScore) {
         bestScore = score;
-        const cleanAlb = item.collectionName ? normalizeAlbumName(item.collectionName) : 'Single';
+        const fromMovie =
+          extractMovieFromParens(item.collectionName) ||
+          extractMovieFromParens(item.trackName);
+        const rawAlb = fromMovie || (item.collectionName ? normalizeAlbumName(item.collectionName) : 'Single');
+        const isTrackSelfSingle =
+          !fromMovie &&
+          normalizeCmp(rawAlb).startsWith(normTitle) &&
+          /single|mix|remix|version/i.test(item.collectionName || '');
+        const cleanAlb = isTrackSelfSingle ? 'Single' : rawAlb;
         const cleanArt = cleanMusicTag(item.artistName, 200);
         const cleanGen = cleanMusicTag(item.primaryGenreName, 80);
         best = {
